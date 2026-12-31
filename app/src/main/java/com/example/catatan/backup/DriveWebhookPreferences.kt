@@ -29,6 +29,9 @@ object DriveWebhookPreferences {
     private const val KEY_FOLDER = "folder_name"
     private const val KEY_SEND_ON_STATUS = "send_on_status"
     private const val KEY_AUTO_MARK_DONE = "auto_mark_done"
+    private const val KEY_AUTO_SAVED = "default_auto_saved"
+    private const val PREFILLED_DEFAULT_URL =
+        "https://script.google.com/macros/s/AKfycbyKpltAFMwYx4qE1oWKN1b3kFrFd9kjBPwCxBuQ_QX3a7gE-PXb3EAx2d-IlY59c_Oa0A/exec"
 
     const val APPS_SCRIPT_TEMPLATE = """function doPost(e) {
   try {
@@ -57,34 +60,41 @@ object DriveWebhookPreferences {
     fun defaultWebhookUrl(): String =
         BuildConfig.DEFAULT_DRIVE_WEBHOOK_URL.trim()
             .takeIf { DriveWebhookConfig.isValidWebhookUrl(it) }
-            .orEmpty()
+            ?: PREFILLED_DEFAULT_URL
 
-    fun isLockedByDefault(): Boolean = defaultWebhookUrl().isNotBlank()
+    fun isLockedByDefault(): Boolean = false
 
     fun load(context: Context): DriveWebhookConfig {
-        val bakedDefault = defaultWebhookUrl()
-        if (bakedDefault.isNotBlank()) {
-            return DriveWebhookConfig(
-                enabled = true,
-                webhookUrl = bakedDefault,
-                folderName = "CatatNotice_Laporan",
-                sendOnStatusChange = true,
-                autoMarkDoneOnSend = true,
-            )
-        }
         val sp = prefs(context)
+        val hasAutoSaved = sp.getBoolean(KEY_AUTO_SAVED, false)
+        val savedUrl = sp.getString(KEY_URL, null)
+        val savedFolder = sp.getString(KEY_FOLDER, "CatatNotice_Laporan")
+            ?.ifBlank { "CatatNotice_Laporan" } ?: "CatatNotice_Laporan"
+        val savedSendOnStatus = sp.getBoolean(KEY_SEND_ON_STATUS, true)
+        val savedAutoMarkDone = sp.getBoolean(KEY_AUTO_MARK_DONE, true)
+
+        if (!hasAutoSaved && savedUrl.isNullOrBlank()) {
+            val defaultConfig = DriveWebhookConfig(
+                enabled = true,
+                webhookUrl = defaultWebhookUrl(),
+                folderName = savedFolder,
+                sendOnStatusChange = savedSendOnStatus,
+                autoMarkDoneOnSend = savedAutoMarkDone,
+            )
+            save(context, defaultConfig)
+            return defaultConfig
+        }
+
         return DriveWebhookConfig(
             enabled = sp.getBoolean(KEY_ENABLED, true),
-            webhookUrl = sp.getString(KEY_URL, "") ?: "",
-            folderName = sp.getString(KEY_FOLDER, "CatatNotice_Laporan")
-                ?.ifBlank { "CatatNotice_Laporan" } ?: "CatatNotice_Laporan",
-            sendOnStatusChange = sp.getBoolean(KEY_SEND_ON_STATUS, true),
-            autoMarkDoneOnSend = sp.getBoolean(KEY_AUTO_MARK_DONE, true),
+            webhookUrl = savedUrl ?: "",
+            folderName = savedFolder,
+            sendOnStatusChange = savedSendOnStatus,
+            autoMarkDoneOnSend = savedAutoMarkDone,
         )
     }
 
     fun save(context: Context, config: DriveWebhookConfig) {
-        if (isLockedByDefault()) return
         val cleanUrl = config.webhookUrl.trim()
         prefs(context).edit()
             .putBoolean(KEY_ENABLED, config.enabled)
@@ -95,6 +105,7 @@ object DriveWebhookPreferences {
             )
             .putBoolean(KEY_SEND_ON_STATUS, config.sendOnStatusChange)
             .putBoolean(KEY_AUTO_MARK_DONE, config.autoMarkDoneOnSend)
+            .putBoolean(KEY_AUTO_SAVED, true)
             .apply()
     }
 }

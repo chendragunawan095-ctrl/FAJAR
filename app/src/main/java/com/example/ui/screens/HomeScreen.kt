@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,8 +26,10 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -92,6 +95,8 @@ fun HomeScreen(
     briefingState: UiState<MorningBriefing>,
     selectedPersona: VoicePersona,
     isSpeaking: Boolean,
+    postNotificationsGranted: Boolean,
+    listenerAccessGranted: Boolean,
     findNextAlarm: (List<AlarmRecord>) -> AlarmRecord?,
     getCountdown: (AlarmRecord) -> String,
     onSelectPersona: (VoicePersona) -> Unit,
@@ -100,6 +105,7 @@ fun HomeScreen(
     onStopSpeaking: () -> Unit,
     onNavigate: (FajarTab) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenPermissions: () -> Unit,
     onTestAlarm: (AlarmRecord) -> Unit,
     contentPadding: PaddingValues
 ) {
@@ -265,7 +271,7 @@ fun HomeScreen(
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
-                                text = "Sapaan Suara Fajar",
+                                text = "Sapaan Suara ALARM-IN",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -576,6 +582,62 @@ fun HomeScreen(
                         contentDescription = "Buka Alarm",
                         tint = DawnAmber
                     )
+                }
+            }
+        }
+
+        // Manual notification permissions button
+        item {
+            val allGranted = postNotificationsGranted && listenerAccessGranted
+            DuskGlassCard(
+                borderColor = if (allGranted) CalmSage.copy(alpha = 0.45f) else SerenityBlue.copy(alpha = 0.35f)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .background(
+                                (if (allGranted) CalmSage else SerenityBlue).copy(alpha = 0.14f),
+                                CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (allGranted) Icons.Rounded.CheckCircle else Icons.Outlined.NotificationsActive,
+                            contentDescription = null,
+                            tint = if (allGranted) CalmSage else SerenityBlue,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Izin Notifikasi",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (allGranted) {
+                                "Semua izin sudah aktif"
+                            } else {
+                                "Atur izin alarm & Membaca Notice"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (allGranted) CalmSage else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onOpenPermissions,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("home_open_permissions_button")
+                    ) {
+                        Text(if (allGranted) "Cek Izin" else "Buka Izin")
+                    }
                 }
             }
         }

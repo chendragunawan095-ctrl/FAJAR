@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Fajar"
+rootProject.name = "ALARM-IN"
 
 include(":app")

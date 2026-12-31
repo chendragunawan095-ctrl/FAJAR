@@ -1,5 +1,5 @@
 {
-  "name": "Fajar",
+  "name": "ALARM-IN",
   "description": "Alarm pintar elegan berbahasa Indonesia dengan pelacakan waktu tidur dan rekomendasi musik.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

@@ -132,7 +132,7 @@ fun NotificationSetupDialog(
                 }
 
                 Text(
-                    text = "Aktifkan izin notifikasi sekali di awal agar alarm Fajar dan tangkap otomatis CatatanNotice langsung berfungsi penuh.",
+                    text = "Aktifkan izin notifikasi sekali di awal agar alarm ALARM-IN dan fitur Membaca Notice langsung berfungsi penuh.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -140,7 +140,7 @@ fun NotificationSetupDialog(
                 PermissionStatusRow(
                     icon = Icons.Rounded.Alarm,
                     iconTint = DawnAmber,
-                    title = "Notifikasi Alarm Fajar",
+                    title = "Notifikasi ALARM-IN",
                     subtitle = "Menampilkan pengingat & peringatan alarm",
                     granted = postNotificationsGranted
                 )
@@ -148,8 +148,8 @@ fun NotificationSetupDialog(
                 PermissionStatusRow(
                     icon = Icons.Outlined.StickyNote2,
                     iconTint = SerenityBlue,
-                    title = "Akses Notifikasi CatatanNotice",
-                    subtitle = "Mencatat notifikasi penting secara otomatis",
+                    title = "Membaca Notice",
+                    subtitle = "Membaca notifikasi dari aplikasi lain & mencadangkan otomatis ke Google Drive",
                     granted = notificationListenerGranted
                 )
 

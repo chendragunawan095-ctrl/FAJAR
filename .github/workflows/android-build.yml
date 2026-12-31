@@ -1,10 +1,6 @@
 name: Build Android Debug
 
 on:
-  push:
-    branches:
-      - main
-      - master
   pull_request:
     branches:
       - main
@@ -73,9 +69,18 @@ jobs:
             echo "Generated fallback debug.keystore."
           fi
 
+      - name: Check GEMINI_API_KEY secret
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "::warning::Secret GEMINI_API_KEY belum diisi di GitHub Actions. Fitur AI tidak akan aktif sampai secret tersebut ditambahkan."
+          fi
+
       - name: Build Debug APK
         env:
           DEFAULT_DRIVE_WEBHOOK_URL: ${{ secrets.DEFAULT_DRIVE_WEBHOOK_URL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: gradle :app:assembleDebug --no-daemon --stacktrace
 
       - name: Upload Debug APK

@@ -1,11 +1,11 @@
-import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+// import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
 
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.secrets)
-  alias(libs.plugins.google.services)
+  // alias(libs.plugins.google.services)
 }
 
 android {
@@ -16,8 +16,10 @@ android {
     applicationId = "com.aistudio.fajaralarm.kqzpmw"
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    val envVersionCode = System.getenv("APP_VERSION_CODE")?.trim()?.toIntOrNull()?.takeIf { it > 0 }
+    val envVersionName = System.getenv("APP_VERSION_NAME")?.trim()?.takeIf { it.isNotBlank() }
+    versionCode = envVersionCode ?: 1
+    versionName = envVersionName ?: "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -32,6 +34,28 @@ android {
       "String",
       "DEFAULT_DRIVE_WEBHOOK_URL",
       "\"${defaultWebhookUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+    )
+
+    val geminiApiKey = (System.getenv("GEMINI_API_KEY")?.takeIf { it.isNotBlank() }
+      ?: rootProject.file(".env").takeIf { it.exists() }?.readLines()
+        ?.firstOrNull { it.trimStart().startsWith("GEMINI_API_KEY=") }
+        ?.substringAfter("=")
+        ?.trim()
+        ?.removeSurrounding("\"")
+      ?: "")
+    buildConfigField(
+      "String",
+      "GEMINI_API_KEY",
+      "\"${geminiApiKey.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+    )
+
+    val defaultUpdateSource = (System.getenv("DEFAULT_UPDATE_SOURCE")?.takeIf { it.isNotBlank() }
+      ?: System.getenv("GITHUB_REPOSITORY")?.takeIf { it.isNotBlank() }
+      ?: "")
+    buildConfigField(
+      "String",
+      "DEFAULT_UPDATE_SOURCE",
+      "\"${defaultUpdateSource.replace("\\", "\\\\").replace("\"", "\\\"")}\""
     )
   }
 
@@ -90,15 +114,16 @@ secrets {
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
   ignoreList.add("DEFAULT_DRIVE_WEBHOOK_URL")
+  ignoreList.add("GEMINI_API_KEY")
 }
 
-googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
+// googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {
   implementation(platform(libs.androidx.compose.bom))
-  implementation(platform(libs.firebase.bom))
+  // implementation(platform(libs.firebase.bom))
   // implementation(libs.accompanist.permissions)
   implementation(libs.androidx.activity.compose)
   // implementation(libs.androidx.camera.camera2)
@@ -121,14 +146,14 @@ dependencies {
   implementation(libs.androidx.room.runtime)
   implementation(libs.coil.compose)
   // implementation(libs.converter.moshi)
-  implementation(libs.firebase.ai)
+  // implementation(libs.firebase.ai)
   // implementation(libs.firebase.firestore)
   // implementation(libs.firebase.auth)
   // implementation(libs.androidx.credentials)
   // implementation(libs.androidx.credentials.play.services)
   // implementation(libs.googleid)
-  implementation(libs.firebase.appcheck.recaptcha)
-  implementation(libs.firebase.appcheck.debug)
+  // implementation(libs.firebase.appcheck.recaptcha)
+  // implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   // implementation(libs.logging.interceptor)

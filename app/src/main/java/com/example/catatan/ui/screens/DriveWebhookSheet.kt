@@ -27,7 +27,9 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -55,6 +57,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.catatan.backup.DriveWebhookConfig
@@ -80,7 +83,9 @@ fun DriveWebhookSheet(
     var testResult by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var copiedNotice by remember { mutableStateOf(false) }
 
-    val isLocked = remember { DriveWebhookPreferences.isLockedByDefault() }
+    var isUrlLocked by remember {
+        mutableStateOf(DriveWebhookConfig.isValidWebhookUrl(config.webhookUrl))
+    }
     val urlValid = webhookUrl.isBlank() || DriveWebhookConfig.isValidWebhookUrl(webhookUrl)
 
     fun currentDraft(forceEnableIfValid: Boolean = false): DriveWebhookConfig {
@@ -169,7 +174,7 @@ fun DriveWebhookSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .clickable(enabled = !isLocked) {
+                    .clickable {
                         enabled = !enabled
                         onSaveConfig(currentDraft())
                     }
@@ -184,18 +189,13 @@ fun DriveWebhookSheet(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = if (isLocked) {
-                            "Aktif otomatis memakai URL default yang dikunci di dalam aplikasi."
-                        } else {
-                            stringResource(R.string.webhook_enable_desc)
-                        },
+                        text = stringResource(R.string.webhook_enable_desc),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 Switch(
                     checked = enabled,
-                    enabled = !isLocked,
                     onCheckedChange = {
                         enabled = it
                         onSaveConfig(currentDraft())
@@ -204,38 +204,74 @@ fun DriveWebhookSheet(
                 )
             }
 
-            OutlinedTextField(
-                value = if (isLocked) "https://••••••••/exec (Terkunci)" else webhookUrl,
-                onValueChange = {
-                    if (!isLocked) {
-                        webhookUrl = it
-                        testResult = null
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = webhookUrl,
+                    onValueChange = {
+                        if (!isUrlLocked) {
+                            webhookUrl = it
+                            testResult = null
+                        }
+                    },
+                    readOnly = isUrlLocked,
+                    enabled = true,
+                    label = { Text(stringResource(R.string.webhook_url_label)) },
+                    placeholder = { Text("https://script.google.com/macros/s/.../exec") },
+                    isError = !isUrlLocked && !urlValid,
+                    trailingIcon = if (isUrlLocked) {
+                        {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = "URL terkunci",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    supportingText = {
+                        if (isUrlLocked) {
+                            Text("URL tersimpan otomatis & terkunci. Klik Edit URL untuk mengubah.")
+                        } else if (!urlValid) {
+                            Text(stringResource(R.string.webhook_url_error))
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("webhook_url_input"),
+                )
+
+                if (isUrlLocked) {
+                    OutlinedButton(
+                        onClick = {
+                            isUrlLocked = false
+                            testResult = null
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .align(Alignment.End)
+                            .heightIn(min = 48.dp)
+                            .testTag("edit_webhook_url_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(text = "Edit URL")
                     }
-                },
-                readOnly = isLocked,
-                enabled = !isLocked,
-                label = { Text(stringResource(R.string.webhook_url_label)) },
-                placeholder = { Text("https://script.google.com/macros/s/.../exec") },
-                isError = !isLocked && !urlValid,
-                supportingText = {
-                    if (isLocked) {
-                        Text("URL default dikunci permanen dan tidak dapat diubah.")
-                    } else if (!urlValid) {
-                        Text(stringResource(R.string.webhook_url_error))
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("webhook_url_input"),
-            )
+                }
+            }
 
             OutlinedTextField(
                 value = folderName,
-                onValueChange = { if (!isLocked) folderName = it },
-                readOnly = isLocked,
-                enabled = !isLocked,
+                onValueChange = { folderName = it },
                 label = { Text(stringResource(R.string.webhook_folder_label)) },
                 placeholder = { Text("CatatNotice_Laporan") },
                 singleLine = true,
@@ -249,7 +285,7 @@ fun DriveWebhookSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .clickable(enabled = !isLocked) { sendOnStatusChange = !sendOnStatusChange }
+                    .clickable { sendOnStatusChange = !sendOnStatusChange }
                     .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -268,7 +304,6 @@ fun DriveWebhookSheet(
                 }
                 Switch(
                     checked = sendOnStatusChange,
-                    enabled = !isLocked,
                     onCheckedChange = { sendOnStatusChange = it },
                     modifier = Modifier.testTag("switch_webhook_on_status"),
                 )
@@ -279,34 +314,33 @@ fun DriveWebhookSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (!isLocked) {
-                    Button(
-                        onClick = {
-                            val draft = currentDraft(forceEnableIfValid = true)
-                            enabled = draft.enabled
-                            onSaveConfig(draft)
-                            testResult = true to if (draft.isReady) {
-                                "Aktif! Setiap notice baru langsung dicatat, diproses & dikirim otomatis."
-                            } else {
-                                "Pengaturan webhook disimpan."
-                            }
-                        },
-                        enabled = urlValid,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("save_webhook_button"),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.webhook_save_activate_button),
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                            maxLines = 2,
-                        )
-                    }
+                Button(
+                    onClick = {
+                        val draft = currentDraft(forceEnableIfValid = true)
+                        enabled = draft.enabled
+                        onSaveConfig(draft)
+                        isUrlLocked = DriveWebhookConfig.isValidWebhookUrl(draft.webhookUrl)
+                        testResult = true to if (draft.isReady) {
+                            "Aktif! URL tersimpan & terkunci. Setiap notice baru langsung dicatat, diproses & dikirim otomatis."
+                        } else {
+                            "Pengaturan webhook disimpan."
+                        }
+                    },
+                    enabled = urlValid,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("save_webhook_button"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.webhook_save_activate_button),
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                    )
                 }
 
                 OutlinedButton(
@@ -314,6 +348,7 @@ fun DriveWebhookSheet(
                         val draft = currentDraft(forceEnableIfValid = true)
                         enabled = draft.enabled
                         onSaveConfig(draft)
+                        isUrlLocked = DriveWebhookConfig.isValidWebhookUrl(draft.webhookUrl)
                         testResult = null
                         onTestWebhook(draft) { ok, message ->
                             testResult = ok to message

@@ -12,10 +12,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Alarm
@@ -68,7 +69,6 @@ import com.example.data.ActiveRingingAlarm
 import com.example.data.FajarAiRepository
 import com.example.data.FajarRepository
 import com.example.data.FajarTab
-import com.example.firebase.configureAppCheck
 import com.example.ui.FajarViewModel
 import com.example.ui.components.SanctuaryBackdrop
 import com.example.ui.screens.AlarmRingingOverlay
@@ -93,9 +93,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        // Configure Firebase App Check with launch intent before any UI or Firebase operations.
-        configureAppCheck(this, intent)
         enableEdgeToEdge()
 
         AlarmScheduler(this).ensureNotificationChannel()
@@ -122,7 +119,7 @@ class MainActivity : ComponentActivity() {
         if (intent == null || !intent.hasExtra(AlarmConstants.EXTRA_ALARM_HOUR)) return null
         return ActiveRingingAlarm(
             alarmId = intent.getStringExtra(AlarmConstants.EXTRA_ALARM_ID).orEmpty(),
-            label = intent.getStringExtra(AlarmConstants.EXTRA_ALARM_LABEL) ?: "Alarm Fajar",
+            label = intent.getStringExtra(AlarmConstants.EXTRA_ALARM_LABEL) ?: "ALARM-IN",
             hour = intent.getIntExtra(AlarmConstants.EXTRA_ALARM_HOUR, 6),
             minute = intent.getIntExtra(AlarmConstants.EXTRA_ALARM_MINUTE, 0),
             speakGreeting = intent.getBooleanExtra(AlarmConstants.EXTRA_ALARM_SPEAK, true),
@@ -191,12 +188,7 @@ private fun FajarMainShell(
     var listenerAccessGranted by remember {
         mutableStateOf(AutoCapturePreferences.isNotificationAccessGranted(context))
     }
-    var showNotificationOnboarding by remember {
-        mutableStateOf(
-            !NotificationOnboardingPrefs.hasShownPrompt(context) &&
-                (!postNotificationsGranted || !listenerAccessGranted)
-        )
-    }
+    var showNotificationOnboarding by remember { mutableStateOf(false) }
     var continueToListenerAfterPost by remember { mutableStateOf(false) }
 
     val notificationLauncher = rememberLauncherForActivityResult(
@@ -302,7 +294,9 @@ private fun FajarMainShell(
                         }
                         Scaffold(
                             containerColor = Color.Transparent,
-                            snackbarHost = { SnackbarHost(snackbarHostState) }
+                            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                            snackbarHost = { SnackbarHost(snackbarHostState) },
+                            modifier = Modifier.statusBarsPadding()
                         ) { innerPadding ->
                             Box(
                                 modifier = Modifier.fillMaxSize(),
@@ -325,6 +319,9 @@ private fun FajarMainShell(
                                         isSpeaking = isSpeaking,
                                         onNavigate = { currentTab = it },
                                         onOpenSettings = { showSettings = true },
+                                        postNotificationsGranted = postNotificationsGranted,
+                                        listenerAccessGranted = listenerAccessGranted,
+                                        onOpenPermissions = { showNotificationOnboarding = true },
                                         contentPadding = innerPadding
                                     )
                                 }
@@ -334,12 +331,13 @@ private fun FajarMainShell(
                 } else {
                     Scaffold(
                         containerColor = Color.Transparent,
+                        contentWindowInsets = WindowInsets(0, 0, 0, 0),
                         snackbarHost = { SnackbarHost(snackbarHostState) },
+                        modifier = Modifier.statusBarsPadding(),
                         bottomBar = {
                             NavigationBar(
-                                containerColor = DeepTwilight.copy(alpha = 0.96f),
-                                tonalElevation = 0.dp,
-                                modifier = Modifier.navigationBarsPadding()
+                                containerColor = DeepTwilight,
+                                tonalElevation = 0.dp
                             ) {
                                 navItems.forEach { item ->
                                     val selected = currentTab == item.tab
@@ -382,6 +380,9 @@ private fun FajarMainShell(
                             isSpeaking = isSpeaking,
                             onNavigate = { currentTab = it },
                             onOpenSettings = { showSettings = true },
+                            postNotificationsGranted = postNotificationsGranted,
+                            listenerAccessGranted = listenerAccessGranted,
+                            onOpenPermissions = { showNotificationOnboarding = true },
                             contentPadding = innerPadding
                         )
                     }
@@ -471,6 +472,9 @@ private fun FajarTabContent(
     isSpeaking: Boolean,
     onNavigate: (FajarTab) -> Unit,
     onOpenSettings: () -> Unit,
+    postNotificationsGranted: Boolean,
+    listenerAccessGranted: Boolean,
+    onOpenPermissions: () -> Unit,
     contentPadding: androidx.compose.foundation.layout.PaddingValues
 ) {
     when (currentTab) {
@@ -482,6 +486,8 @@ private fun FajarTabContent(
             briefingState = briefingState,
             selectedPersona = selectedPersona,
             isSpeaking = isSpeaking,
+            postNotificationsGranted = postNotificationsGranted,
+            listenerAccessGranted = listenerAccessGranted,
             findNextAlarm = { viewModel.findNextEnabledAlarm(it) },
             getCountdown = { viewModel.getNextAlarmCountdown(it) },
             onSelectPersona = { viewModel.selectVoicePersona(it) },
@@ -490,6 +496,7 @@ private fun FajarTabContent(
             onStopSpeaking = { viewModel.stopSpeaking() },
             onNavigate = onNavigate,
             onOpenSettings = onOpenSettings,
+            onOpenPermissions = onOpenPermissions,
             onTestAlarm = { viewModel.testAlarm(it) },
             contentPadding = contentPadding
         )

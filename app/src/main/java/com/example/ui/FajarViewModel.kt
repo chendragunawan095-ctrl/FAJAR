@@ -132,6 +132,33 @@ class FajarViewModel(
     val updateState: StateFlow<AppUpdateState> = _updateState.asStateFlow()
 
     private var updateDownloadJob: Job? = null
+    private var didAutoCheckUpdate = false
+
+    init {
+        viewModelScope.launch {
+            preferencesState.collect { prefs ->
+                if (!didAutoCheckUpdate) {
+                    val source = FajarAppUpdater.effectiveUpdateSource(prefs.updateSource)
+                    if (source.isNotBlank()) {
+                        didAutoCheckUpdate = true
+                        checkForAppUpdateSilently(source)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun checkForAppUpdateSilently(rawSource: String) {
+        viewModelScope.launch {
+            val result = FajarAppUpdater.checkForUpdate(rawSource)
+            result.onSuccess { info ->
+                if (info != null && _updateState.value is AppUpdateState.Idle) {
+                    _updateState.value = AppUpdateState.UpdateAvailable(info)
+                    _events.tryEmit("Pembaruan v${info.versionName} tersedia! Buka Pengaturan untuk memasang.")
+                }
+            }
+        }
+    }
 
     fun selectMusicMood(mood: MusicMoodPreset) {
         _selectedMood.value = mood
@@ -310,7 +337,7 @@ class FajarViewModel(
             repository.savePreferences(current.copy(activeSleepStartMillis = now))
                 .onSuccess {
                     _events.tryEmit("Pelacakan tidur dimulai. Selamat beristirahat.")
-                    speakText("Selamat tidur. Fajar akan menemani istirahat malam Anda.")
+                    speakText("Selamat tidur. ALARM-IN akan menemani istirahat malam Anda.")
                 }
                 .onFailure { err ->
                     _events.tryEmit(err.localizedMessage ?: "Gagal memulai pelacakan tidur.")
@@ -410,7 +437,7 @@ class FajarViewModel(
     // --- In-App Update ---
 
     fun checkForAppUpdate(sourceOverride: String? = null) {
-        val rawSource = (sourceOverride ?: preferencesState.value.updateSource).trim()
+        val rawSource = FajarAppUpdater.effectiveUpdateSource(sourceOverride ?: preferencesState.value.updateSource)
         if (rawSource.isEmpty()) {
             _updateState.value = AppUpdateState.Error(
                 "Isi sumber atau URL HTTPS pembaruan terlebih dahulu."
@@ -484,7 +511,7 @@ class FajarViewModel(
         val appContext = context.applicationContext
         if (!FajarAppUpdater.canInstallPackages(appContext)) {
             FajarAppUpdater.launchInstallUnknownAppsSettings(appContext)
-            _events.tryEmit("Aktifkan izin instal aplikasi dari Fajar terlebih dahulu.")
+            _events.tryEmit("Aktifkan izin instal aplikasi dari ALARM-IN terlebih dahulu.")
             return
         }
         _updateState.value = ready.copy(needsPermission = false)

@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_fajar_logo"
+        android:drawable="@drawable/ic_clock_modern_1798709664845"
         android:gravity="center" />
 </layer-list>

@@ -1,184 +1,212 @@
 package com.example.data
 
 import android.util.Log
-import com.google.firebase.Firebase
-import com.google.firebase.ai.GenerativeModel
-import com.google.firebase.ai.ai
-import com.google.firebase.ai.type.QuotaExceededException
-import com.google.firebase.ai.type.RequestTimeoutException
-import com.google.firebase.ai.type.Schema
-import com.google.firebase.ai.type.ServerException
-import com.google.firebase.ai.type.ThinkingLevel
-import com.google.firebase.ai.type.content
-import com.google.firebase.ai.type.generationConfig
-import com.google.firebase.ai.type.thinkingConfig
+import com.example.BuildConfig
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 private const val TAG = "FajarAiRepo"
+private const val GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+private const val PRIMARY_MODEL = "gemini-2.5-flash"
+private const val FALLBACK_MODEL = "gemini-2.5-flash-lite"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
+private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
-private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
-private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
-private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
-    "unavailable",
-    "overloaded",
-    "high demand",
-    "resource exhausted",
-    "resource_exhausted",
-    "quota",
-    "rate limit",
-    "too many requests",
-    "deadline exceeded",
-)
+private val TRANSIENT_HTTP_CODES = setOf(408, 429, 500, 502, 503, 504)
 
 class FajarAiRepository {
 
-    private val fajarSystemInstruction = content {
-        text(
-            "Anda adalah Fajar, asisten alarm pintar yang hangat, tenang, elegan, dan fasih berbahasa Indonesia. " +
-                "Berikan respons yang alami, ringkas, menenangkan, dan relevan dengan konteks pengguna di Indonesia."
-        )
-    }
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(35, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .build()
 
-    private val musicSchema = Schema.obj(
-        properties = mapOf(
-            "tracks" to Schema.array(
-                items = Schema.obj(
-                    properties = mapOf(
-                        "title" to Schema.string(description = "Judul lagu asli yang relevan"),
-                        "artist" to Schema.string(description = "Nama penyanyi atau musisi"),
-                        "genre" to Schema.string(description = "Genre singkat dalam bahasa Indonesia atau istilah umum"),
-                        "mood" to Schema.string(description = "Nuansa musik singkat"),
-                        "bpm" to Schema.integer(description = "Perkiraan tempo BPM antara 45 dan 160"),
-                        "reason" to Schema.string(description = "Alasan singkat 1 kalimat dalam bahasa Indonesia mengapa lagu ini cocok"),
-                        "searchQuery" to Schema.string(description = "Kueri pencarian singkat berisi judul dan artis")
-                    )
-                ),
-                description = "Daftar 5 rekomendasi musik yang beragam (gabungan musisi Indonesia dan internasional yang benar-benar ada)"
+    private val fajarSystemInstruction =
+        "Anda adalah ALARM-IN, asisten alarm pintar yang hangat, tenang, elegan, dan fasih berbahasa Indonesia. " +
+            "Berikan respons yang alami, ringkas, menenangkan, dan relevan dengan konteks pengguna di Indonesia."
+
+    private val musicSchema: JSONObject
+        get() = JSONObject()
+            .put("type", "OBJECT")
+            .put(
+                "properties",
+                JSONObject().put(
+                    "tracks",
+                    JSONObject()
+                        .put("type", "ARRAY")
+                        .put("description", "Daftar 5 rekomendasi musik yang beragam")
+                        .put(
+                            "items",
+                            JSONObject()
+                                .put("type", "OBJECT")
+                                .put(
+                                    "properties",
+                                    JSONObject()
+                                        .put("title", JSONObject().put("type", "STRING").put("description", "Judul lagu asli yang relevan"))
+                                        .put("artist", JSONObject().put("type", "STRING").put("description", "Nama penyanyi atau musisi"))
+                                        .put("genre", JSONObject().put("type", "STRING").put("description", "Genre singkat"))
+                                        .put("mood", JSONObject().put("type", "STRING").put("description", "Nuansa musik singkat"))
+                                        .put("bpm", JSONObject().put("type", "INTEGER").put("description", "Perkiraan tempo BPM antara 45 dan 160"))
+                                        .put("reason", JSONObject().put("type", "STRING").put("description", "Alasan singkat 1 kalimat dalam bahasa Indonesia"))
+                                        .put("searchQuery", JSONObject().put("type", "STRING").put("description", "Kueri pencarian berisi judul dan artis"))
+                                )
+                        )
+                )
             )
-        )
-    )
 
-    private val briefingSchema = Schema.obj(
-        properties = mapOf(
-            "headline" to Schema.string(description = "Judul sapaan singkat 3-6 kata dalam bahasa Indonesia"),
-            "spokenScript" to Schema.string(description = "Naskah suara sapaan bangun tidur yang hangat dan alami dalam bahasa Indonesia, 2-4 kalimat tanpa emoji atau simbol markdown"),
-            "affirmation" to Schema.string(description = "Satu kalimat afirmasi positif singkat dalam bahasa Indonesia")
-        )
-    )
+    private val briefingSchema: JSONObject
+        get() = JSONObject()
+            .put("type", "OBJECT")
+            .put(
+                "properties",
+                JSONObject()
+                    .put("headline", JSONObject().put("type", "STRING").put("description", "Judul sapaan singkat 3-6 kata dalam bahasa Indonesia"))
+                    .put("spokenScript", JSONObject().put("type", "STRING").put("description", "Naskah suara sapaan bangun tidur alami dalam bahasa Indonesia, 2-4 kalimat tanpa emoji atau markdown"))
+                    .put("affirmation", JSONObject().put("type", "STRING").put("description", "Satu kalimat afirmasi positif singkat dalam bahasa Indonesia"))
+            )
 
-    private val sleepInsightSchema = Schema.obj(
-        properties = mapOf(
-            "summary" to Schema.string(description = "Ringkasan pola tidur pengguna dalam bahasa Indonesia, 1-2 kalimat"),
-            "recommendation" to Schema.string(description = "Saran praktis dan menenangkan untuk meningkatkan kualitas tidur, 2 kalimat"),
-            "optimalBedtime" to Schema.string(description = "Jam tidur ideal dalam format HH:mm")
-        )
-    )
+    private val sleepInsightSchema: JSONObject
+        get() = JSONObject()
+            .put("type", "OBJECT")
+            .put(
+                "properties",
+                JSONObject()
+                    .put("summary", JSONObject().put("type", "STRING").put("description", "Ringkasan pola tidur pengguna dalam bahasa Indonesia, 1-2 kalimat"))
+                    .put("recommendation", JSONObject().put("type", "STRING").put("description", "Saran praktis dan menenangkan untuk kualitas tidur, 2 kalimat"))
+                    .put("optimalBedtime", JSONObject().put("type", "STRING").put("description", "Jam tidur ideal dalam format HH:mm"))
+            )
 
-    private fun jsonConfig(schema: Schema, level: ThinkingLevel, maxTokens: Int = 4096) = generationConfig {
-        responseMimeType = "application/json"
-        responseSchema = schema
-        maxOutputTokens = maxTokens
-        thinkingConfig = thinkingConfig {
-            thinkingLevel = level
+    private class TransientAiException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+    private fun requireApiKey(): String {
+        val key = BuildConfig.GEMINI_API_KEY.trim()
+        if (key.isEmpty()) {
+            throw IllegalStateException(
+                "GEMINI_API_KEY belum diatur. Isi API key di panel Secrets AI Studio atau GitHub Actions Secret, lalu build ulang APK."
+            )
         }
+        return key
     }
 
-    private val primaryMusicModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-4-hydrogen",
-            generationConfig = jsonConfig(musicSchema, ThinkingLevel.LOW, maxTokens = 8192),
-            systemInstruction = fajarSystemInstruction
-        )
-    }
+    private suspend fun callGeminiJson(
+        modelName: String,
+        apiKey: String,
+        prompt: String,
+        schema: JSONObject,
+        maxTokens: Int
+    ): String = withContext(Dispatchers.IO) {
+        val payload = JSONObject()
+            .put(
+                "systemInstruction",
+                JSONObject().put(
+                    "parts",
+                    JSONArray().put(JSONObject().put("text", fajarSystemInstruction))
+                )
+            )
+            .put(
+                "contents",
+                JSONArray().put(
+                    JSONObject()
+                        .put("role", "user")
+                        .put("parts", JSONArray().put(JSONObject().put("text", prompt)))
+                )
+            )
+            .put(
+                "generationConfig",
+                JSONObject()
+                    .put("responseMimeType", "application/json")
+                    .put("responseSchema", schema)
+                    .put("maxOutputTokens", maxTokens)
+            )
 
-    private val fallbackMusicModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
-            generationConfig = jsonConfig(musicSchema, ThinkingLevel.MINIMAL, maxTokens = 8192),
-            systemInstruction = fajarSystemInstruction
-        )
-    }
+        val request = Request.Builder()
+            .url("$GEMINI_BASE_URL/$modelName:generateContent")
+            .addHeader("x-goog-api-key", apiKey)
+            .addHeader("Content-Type", "application/json")
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
 
-    private val primaryBriefingModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-4-hydrogen",
-            generationConfig = jsonConfig(briefingSchema, ThinkingLevel.LOW, maxTokens = 4096),
-            systemInstruction = fajarSystemInstruction
-        )
-    }
-
-    private val fallbackBriefingModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
-            generationConfig = jsonConfig(briefingSchema, ThinkingLevel.MINIMAL, maxTokens = 4096),
-            systemInstruction = fajarSystemInstruction
-        )
-    }
-
-    private val primarySleepModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-4-hydrogen",
-            generationConfig = jsonConfig(sleepInsightSchema, ThinkingLevel.LOW, maxTokens = 4096),
-            systemInstruction = fajarSystemInstruction
-        )
-    }
-
-    private val fallbackSleepModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
-            generationConfig = jsonConfig(sleepInsightSchema, ThinkingLevel.MINIMAL, maxTokens = 4096),
-            systemInstruction = fajarSystemInstruction
-        )
-    }
-
-    private fun isTransientAiFailure(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException) return true
-        if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
-                return false
+        client.newCall(request).execute().use { response ->
+            val rawBody = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                val apiMessage = runCatching {
+                    JSONObject(rawBody).optJSONObject("error")?.optString("message").orEmpty()
+                }.getOrDefault("")
+                if (response.code in TRANSIENT_HTTP_CODES) {
+                    throw TransientAiException("Layanan AI sedang sibuk (HTTP ${response.code}).")
+                }
+                val message = when (response.code) {
+                    400 -> if (apiMessage.contains("API key", ignoreCase = true)) {
+                        "GEMINI_API_KEY tidak valid. Periksa kembali nilai secret Anda."
+                    } else {
+                        "Permintaan AI ditolak (HTTP 400). ${apiMessage.ifBlank { "Coba ulangi lagi." }}"
+                    }
+                    401, 403 -> "Akses Gemini API ditolak (HTTP ${response.code}). Pastikan GEMINI_API_KEY valid dan aktif."
+                    404 -> "Model AI '$modelName' tidak tersedia (HTTP 404)."
+                    else -> "Gagal menghubungi Gemini API (HTTP ${response.code})."
+                }
+                throw IllegalStateException(message)
             }
-            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
+
+            val text = JSONObject(rawBody)
+                .optJSONArray("candidates")
+                ?.optJSONObject(0)
+                ?.optJSONObject("content")
+                ?.optJSONArray("parts")
+                ?.let { parts ->
+                    buildString {
+                        for (i in 0 until parts.length()) {
+                            val chunk = parts.optJSONObject(i)?.optString("text").orEmpty()
+                            if (chunk.isNotEmpty()) append(chunk)
+                        }
+                    }
+                }
+                .orEmpty()
+                .trim()
+
+            if (text.isBlank()) {
+                throw IllegalStateException("Respons AI kosong. Silakan coba lagi.")
+            }
+            text
         }
-        return false
     }
 
-    private suspend fun <T> runWithFallback(
-        primary: GenerativeModel,
-        fallback: GenerativeModel,
-        block: suspend (GenerativeModel) -> T
-    ): T {
+    private suspend fun requestJsonWithFallback(
+        prompt: String,
+        schema: JSONObject,
+        maxTokens: Int = 4096
+    ): String {
+        val apiKey = requireApiKey()
         try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
+            return withTimeout(PRIMARY_TIMEOUT_MS) {
+                callGeminiJson(PRIMARY_MODEL, apiKey, prompt, schema, maxTokens)
+            }
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model timed out; falling back to gemini-3.5-flash-lite", e)
+            Log.w(TAG, "Primary model timed out; falling back to $FALLBACK_MODEL", e)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            if (!isTransientAiFailure(e)) throw e
-            Log.w(TAG, "Primary model hit transient error; falling back", e)
+        } catch (e: TransientAiException) {
+            Log.w(TAG, "Primary model transient error; falling back to $FALLBACK_MODEL", e)
         }
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
-    }
-
-    private suspend fun streamJson(model: GenerativeModel, prompt: String): String {
-        val buffer = StringBuilder()
-        model.generateContentStream(prompt).collect { chunk ->
-            val delta = chunk.text
-            if (!delta.isNullOrEmpty()) {
-                buffer.append(delta)
-            }
+        return withTimeout(FALLBACK_TIMEOUT_MS) {
+            callGeminiJson(FALLBACK_MODEL, apiKey, prompt, schema, maxTokens)
         }
-        return buffer.toString()
     }
 
     suspend fun generateMusicRecommendations(
@@ -201,11 +229,7 @@ class FajarAiRepository {
             Pastikan field bpm berada di antara 45 hingga 160 dan alasan ditulis dalam bahasa Indonesia yang elegan dan ringkas.
         """.trimIndent()
 
-        val jsonText = runWithFallback(primaryMusicModel, fallbackMusicModel) { model ->
-            streamJson(model, prompt)
-        }
-        if (jsonText.isBlank()) throw IllegalStateException("Respons rekomendasi musik kosong.")
-
+        val jsonText = requestJsonWithFallback(prompt, musicSchema, maxTokens = 4096)
         val root = JSONObject(jsonText)
         val array = root.getJSONArray("tracks")
         return (0 until array.length()).mapNotNull { idx ->
@@ -252,11 +276,7 @@ class FajarAiRepository {
             Tulis naskah `spokenScript` dalam bahasa Indonesia alami yang enak dibacakan oleh Text-to-Speech (2-3 kalimat, tanpa emoji, tanpa markdown, tanpa kata kasar).
         """.trimIndent()
 
-        val jsonText = runWithFallback(primaryBriefingModel, fallbackBriefingModel) { model ->
-            streamJson(model, prompt)
-        }
-        if (jsonText.isBlank()) throw IllegalStateException("Respons sapaan pagi kosong.")
-
+        val jsonText = requestJsonWithFallback(prompt, briefingSchema, maxTokens = 2048)
         val root = JSONObject(jsonText)
         return MorningBriefing(
             headline = root.optString("headline", "Waktunya Bangun!").trim(),
@@ -283,10 +303,7 @@ class FajarAiRepository {
             Isi `spokenScript` tanpa emoji, tanpa tanda bintang/markdown, maksimal 220 karakter agar pas dibacakan alarm suara.
         """.format(hour, minute).trimIndent()
 
-        val jsonText = runWithFallback(primaryBriefingModel, fallbackBriefingModel) { model ->
-            streamJson(model, prompt)
-        }
-        if (jsonText.isBlank()) throw IllegalStateException("Respons naskah alarm kosong.")
+        val jsonText = requestJsonWithFallback(prompt, briefingSchema, maxTokens = 1024)
         return JSONObject(jsonText).optString("spokenScript").trim().take(400)
     }
 
@@ -309,11 +326,7 @@ class FajarAiRepository {
             Berikan ringkasan yang empatik, 1 saran praktis dalam bahasa Indonesia, dan saran jam tidur optimal (format HH:mm).
         """.trimIndent()
 
-        val jsonText = runWithFallback(primarySleepModel, fallbackSleepModel) { model ->
-            streamJson(model, prompt)
-        }
-        if (jsonText.isBlank()) throw IllegalStateException("Respons analisis tidur kosong.")
-
+        val jsonText = requestJsonWithFallback(prompt, sleepInsightSchema, maxTokens = 2048)
         val root = JSONObject(jsonText)
         return SleepInsight(
             summary = root.optString("summary").trim(),

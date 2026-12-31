@@ -2,6 +2,9 @@ name: Build Android Release
 
 on:
   push:
+    branches:
+      - main
+      - master
     tags:
       - "v*"
   workflow_dispatch:
@@ -57,6 +60,32 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
+      - name: Resolve Version & Release Tag
+        id: ver
+        env:
+          INPUT_TAG: ${{ github.event.inputs.release_tag }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          if [ "$REF_TYPE" = "tag" ] && [ -n "$REF_NAME" ]; then
+            TAG="$REF_NAME"
+          elif [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="v1.0.$RUN_NUMBER"
+          fi
+          VERSION_NAME="${TAG#v}"
+          VERSION_NAME="${VERSION_NAME#V}"
+          VERSION_CODE="$RUN_NUMBER"
+          if [ "$VERSION_CODE" -lt 2 ]; then
+            VERSION_CODE=2
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "Prepared release $TAG (versionName=$VERSION_NAME, versionCode=$VERSION_CODE)"
+
       - name: Decode Release Keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -64,48 +93,57 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ -z "$KEYSTORE_BASE64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then
-            echo "ERROR: Pastikan Secrets KEYSTORE_BASE64, STORE_PASSWORD, dan KEY_PASSWORD sudah diisi."
+            echo "ERROR: Pastikan Secrets KEYSTORE_BASE64, STORE_PASSWORD, dan KEY_PASSWORD sudah diisi di Repository secrets GitHub Actions."
             exit 1
           fi
           printf '%s' "$KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > my-upload-key.jks
 
-      - name: Build Signed APK & AAB
+      - name: Check GEMINI_API_KEY secret
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "::warning::Secret GEMINI_API_KEY belum diisi di GitHub Actions. Fitur AI tidak akan aktif sampai secret tersebut ditambahkan."
+          fi
+
+      - name: Build Signed Release APK & AAB
         env:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           DEFAULT_DRIVE_WEBHOOK_URL: ${{ secrets.DEFAULT_DRIVE_WEBHOOK_URL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          DEFAULT_UPDATE_SOURCE: ${{ github.repository }}
+          APP_VERSION_NAME: ${{ steps.ver.outputs.version_name }}
+          APP_VERSION_CODE: ${{ steps.ver.outputs.version_code }}
         run: gradle :app:assembleRelease :app:bundleRelease --no-daemon --stacktrace
 
-      - name: Resolve Release Metadata
+      - name: Prepare Release APK & update.json
         id: meta
         env:
-          INPUT_TAG: ${{ github.event.inputs.release_tag }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          VER_NAME: ${{ steps.ver.outputs.version_name }}
+          VER_CODE: ${{ steps.ver.outputs.version_code }}
           INPUT_NOTES: ${{ github.event.inputs.release_notes }}
         run: |
-          if [ "${{ github.event_name }}" = "push" ]; then
-            TAG="${{ github.ref_name }}"
-          else
-            TAG="$INPUT_TAG"
+          SRC_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          if [ -z "$SRC_APK" ]; then
+            echo "ERROR: File APK rilis tidak ditemukan!"
+            exit 1
           fi
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          APK_NAME="ALARM-IN-${TAG}-release.apk"
+          cp "$SRC_APK" "$APK_NAME"
+          APK_SIZE=$(stat -c%s "$APK_NAME")
+          NOTES="${INPUT_NOTES:-Pembaruan terbaru aplikasi ALARM-IN (${TAG}).}"
+          APK_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/${APK_NAME}"
 
-          APK_FILE=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
-          APK_NAME=$(basename "$APK_FILE")
-          APK_SIZE=$(stat -c%s "$APK_FILE")
-          VER_NAME=$(grep -oE 'versionName\s*=\s*"[^"]+"' app/build.gradle.kts | head -n 1 | cut -d'"' -f2)
-          VER_CODE=$(grep -oE 'versionCode\s*=\s*[0-9]+' app/build.gradle.kts | head -n 1 | grep -oE '[0-9]+')
-          NOTES="${INPUT_NOTES:-Pembaruan terbaru aplikasi Fajar.}"
-
-          if [ -n "$TAG" ]; then
-            export APK_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/${APK_NAME}"
-            export VER_NAME VER_CODE APK_SIZE NOTES
-            python3 - <<'PYEOF'
+          export APK_URL VER_NAME VER_CODE APK_SIZE NOTES
+          python3 - <<'PYEOF'
           import json
           import os
           data = {
               "versionName": os.environ["VER_NAME"],
-              "versionCode": int(os.environ.get("VER_CODE") or "1"),
+              "versionCode": int(os.environ["VER_CODE"]),
               "apkUrl": os.environ["APK_URL"],
               "releaseNotes": os.environ["NOTES"],
               "fileSizeBytes": int(os.environ.get("APK_SIZE") or "0")
@@ -113,32 +151,31 @@ jobs:
           with open("update.json", "w", encoding="utf-8") as f:
               json.dump(data, f, ensure_ascii=False, indent=2)
           PYEOF
-            echo "has_update_json=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_update_json=false" >> "$GITHUB_OUTPUT"
-          fi
+          echo "apk_name=$APK_NAME" >> "$GITHUB_OUTPUT"
 
-      - name: Upload Release APK
+      - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: fajar-release-apk
-          path: app/build/outputs/apk/release/*.apk
+          name: alarm-in-release-apk
+          path: ALARM-IN-*-release.apk
+          retention-days: 30
 
-      - name: Upload Release AAB
+      - name: Upload Release AAB Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: fajar-release-aab
+          name: alarm-in-release-aab
           path: app/build/outputs/bundle/release/*.aab
+          retention-days: 30
 
-      - name: Publish Release
-        if: ${{ steps.meta.outputs.tag != '' }}
+      - name: Publish GitHub Release & update.json
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.meta.outputs.tag }}
-          name: Fajar ${{ steps.meta.outputs.tag }}
-          body: ${{ github.event.inputs.release_notes || 'Pembaruan terbaru aplikasi Fajar.' }}
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: ALARM-IN ${{ steps.ver.outputs.tag }}
+          body: ${{ github.event.inputs.release_notes || 'Pembaruan rilis resmi aplikasi ALARM-IN.' }}
+          make_latest: "true"
           files: |
-            app/build/outputs/apk/release/*.apk
+            ${{ steps.meta.outputs.apk_name }}
             update.json
 
       - name: Remove temporary keystore

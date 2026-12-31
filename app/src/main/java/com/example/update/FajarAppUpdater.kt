@@ -25,8 +25,8 @@ import javax.net.ssl.HttpsURLConnection
 
 private const val TAG = "FajarAppUpdater"
 private const val UPDATES_DIR_NAME = "updates"
-private const val APK_FILE_NAME = "fajar-update.apk"
-private const val PART_FILE_NAME = "fajar-update.apk.part"
+private const val APK_FILE_NAME = "alarm-in-update.apk"
+private const val PART_FILE_NAME = "alarm-in-update.apk.part"
 private const val MAX_APK_SIZE_BYTES = 200L * 1024L * 1024L
 private const val MAX_JSON_SIZE_BYTES = 1024 * 1024
 private const val MAX_REDIRECTS = 5
@@ -74,6 +74,9 @@ object FajarAppUpdater {
 
     private fun partFile(context: Context): File =
         File(updatesDir(context), PART_FILE_NAME)
+
+    fun effectiveUpdateSource(savedSource: String): String =
+        savedSource.trim().ifBlank { BuildConfig.DEFAULT_UPDATE_SOURCE.trim() }
 
     fun normalizeUpdateEndpoint(rawInput: String): String {
         val trimmed = rawInput.trim().trimEnd('/')
@@ -200,7 +203,7 @@ object FajarAppUpdater {
     private fun parseGitHubRelease(json: JSONObject): AppUpdateInfo? {
         val rawTag = json.optString("tag_name", "").trim()
         val versionName = rawTag.removePrefix("v").removePrefix("V").ifBlank { return null }
-        val notes = json.optString("body", "").trim().ifBlank { "Pembaruan terbaru untuk aplikasi Fajar." }
+        val notes = json.optString("body", "").trim().ifBlank { "Pembaruan terbaru untuk aplikasi ALARM-IN." }
         val assets = json.optJSONArray("assets") ?: return null
 
         var bestUrl = ""
@@ -241,7 +244,7 @@ object FajarAppUpdater {
             null
         }
         val notes = json.optString("releaseNotes", "").trim()
-            .ifBlank { "Pembaruan terbaru untuk aplikasi Fajar." }
+            .ifBlank { "Pembaruan terbaru untuk aplikasi ALARM-IN." }
         val size = json.optLong("fileSizeBytes", 0L).coerceAtLeast(0L)
         return AppUpdateInfo(
             versionName = versionName,
@@ -429,7 +432,7 @@ object FajarAppUpdater {
             conn.readTimeout = READ_TIMEOUT_MS
             conn.requestMethod = "GET"
             conn.setRequestProperty("Accept", acceptHeader)
-            conn.setRequestProperty("User-Agent", "Fajar-Android/${BuildConfig.VERSION_NAME}")
+            conn.setRequestProperty("User-Agent", "ALARM-IN-Android/${BuildConfig.VERSION_NAME}")
             conn.connect()
 
             val code = conn.responseCode

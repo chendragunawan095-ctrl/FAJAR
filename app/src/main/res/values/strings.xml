@@ -1,12 +1,12 @@
 <resources>
-    <string name="app_name">Fajar</string>
+    <string name="app_name">ALARM-IN</string>
     <string name="nav_home">Beranda</string>
     <string name="nav_alarm">Alarm</string>
     <string name="nav_sleep">Tidur</string>
     <string name="nav_music">Musik</string>
     <string name="error_generic">Terjadi kendala. Silakan coba lagi.</string>
     <string name="error_ai_timeout">Waktu permintaan AI habis. Silakan coba kembali.</string>
-    <string name="notification_channel_alarm">Alarm Fajar</string>
+    <string name="notification_channel_alarm">ALARM-IN</string>
     <string name="notification_channel_alarm_desc">Notifikasi alarm pintar dengan sapaan suara bahasa Indonesia</string>
     <string name="settings_title">Pengaturan &amp; Suara</string>
     <string name="settings_local_storage_note">Data alarm, catatan tidur, dan lagu favorit disimpan lokal di perangkat ini tanpa perlu masuk akun.</string>

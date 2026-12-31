@@ -202,7 +202,7 @@ fun AlarmRingingOverlay(
                 ) {
                     FajarAsyncArtwork(
                         resId = R.drawable.img_voice_assistant,
-                        contentDescription = "Visual suara asisten Fajar",
+                        contentDescription = "Visual suara asisten ALARM-IN",
                         modifier = Modifier
                             .fillMaxSize()
                             .clip(CircleShape)
@@ -290,7 +290,9 @@ fun SettingsSheet(
     var speechRate by remember(preferences) { mutableDoubleStateOf(preferences.speechRate) }
     var speechPitch by remember(preferences) { mutableDoubleStateOf(preferences.speechPitch) }
     var targetHours by remember(preferences) { mutableIntStateOf((preferences.targetSleepMinutes / 60).coerceIn(4, 12)) }
-    var updateSource by remember(preferences.updateSource) { mutableStateOf(preferences.updateSource) }
+    var updateSource by remember(preferences.updateSource) {
+        mutableStateOf(FajarAppUpdater.effectiveUpdateSource(preferences.updateSource))
+    }
     var showDeveloperLockDialog by remember { mutableStateOf(false) }
 
     val hasNotificationPermission = remember(context) {
@@ -384,7 +386,7 @@ fun SettingsSheet(
                 OutlinedButton(
                     onClick = {
                         val name = displayName.ifBlank { "Sahabat" }
-                        onTestVoice("Halo $name, ini adalah contoh suara bahasa Indonesia dari aplikasi Fajar.", speechRate, speechPitch)
+                        onTestVoice("Halo $name, ini adalah contoh suara bahasa Indonesia dari aplikasi ALARM-IN.", speechRate, speechPitch)
                     },
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.height(48.dp)
