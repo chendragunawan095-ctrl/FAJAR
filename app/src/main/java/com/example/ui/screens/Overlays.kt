@@ -30,16 +30,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.rounded.AlarmOff
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.InstallMobile
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Snooze
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -69,11 +75,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.example.BuildConfig
 import com.example.R
 import com.example.alarm.VoiceEngineStatus
 import com.example.data.ActiveRingingAlarm
 import com.example.data.UserPreferences
 import com.example.data.VoicePersona
+import com.example.update.AppUpdateInfo
+import com.example.update.AppUpdateState
+import com.example.update.FajarAppUpdater
 import com.example.ui.components.DuskGlassCard
 import com.example.ui.components.FajarAsyncArtwork
 import com.example.ui.components.PillBadge
@@ -237,14 +247,17 @@ fun AlarmRingingOverlay(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsSheet(
-    userEmail: String?,
     preferences: UserPreferences,
     voiceStatus: VoiceEngineStatus,
+    updateState: AppUpdateState,
     onDismiss: () -> Unit,
-    onSave: (Double, Double, Int, String) -> Unit,
+    onSave: (Double, Double, Int, String, String) -> Unit,
     onTestVoice: (String, Double, Double) -> Unit,
     onRequestNotificationPermission: () -> Unit,
-    onSignOut: () -> Unit
+    onCheckUpdate: (String) -> Unit,
+    onDownloadUpdate: (AppUpdateInfo) -> Unit,
+    onCancelDownload: () -> Unit,
+    onInstallUpdate: () -> Unit
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -252,6 +265,7 @@ fun SettingsSheet(
     var speechRate by remember(preferences) { mutableDoubleStateOf(preferences.speechRate) }
     var speechPitch by remember(preferences) { mutableDoubleStateOf(preferences.speechPitch) }
     var targetHours by remember(preferences) { mutableIntStateOf((preferences.targetSleepMinutes / 60).coerceIn(4, 12)) }
+    var updateSource by remember(preferences.updateSource) { mutableStateOf(preferences.updateSource) }
 
     val hasNotificationPermission = remember(context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -281,13 +295,11 @@ fun SettingsSheet(
                 color = MaterialTheme.colorScheme.onSurface
             )
 
-            if (!userEmail.isNullOrBlank()) {
-                Text(
-                    text = userEmail,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            Text(
+                text = stringResource(R.string.settings_local_storage_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
             OutlinedTextField(
                 value = displayName,
@@ -372,6 +384,264 @@ fun SettingsSheet(
                 )
             }
 
+            DuskGlassCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SystemUpdate,
+                            contentDescription = null,
+                            tint = DawnAmber,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.update_section_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    PillBadge(label = "v${BuildConfig.VERSION_NAME}", tint = SerenityBlue)
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = updateSource,
+                    onValueChange = { if (it.length <= 240) updateSource = it },
+                    label = { Text("Sumber Pembaruan") },
+                    placeholder = { Text("Masukkan URL HTTPS pembaruan") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("update_source_input")
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Text(
+                    text = stringResource(R.string.update_auto_delete_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                when (updateState) {
+                    is AppUpdateState.Idle -> {
+                        OutlinedButton(
+                            onClick = { onCheckUpdate(updateSource) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("check_update_button")
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Cek Pembaruan")
+                        }
+                    }
+
+                    is AppUpdateState.Checking -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = DawnAmber,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Memeriksa pembaruan...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    is AppUpdateState.UpToDate -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = CalmSage,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Sudah versi terbaru (v${updateState.currentVersion})",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = CalmSage
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = { onCheckUpdate(updateSource) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("check_update_again_button")
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Cek Ulang")
+                        }
+                    }
+
+                    is AppUpdateState.UpdateAvailable -> {
+                        Text(
+                            text = "Versi baru tersedia: v${updateState.info.versionName}",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = WarmGold
+                        )
+                        if (updateState.info.fileSizeBytes > 0L) {
+                            Text(
+                                text = "Ukuran APK: ${FajarAppUpdater.formatBytes(updateState.info.fileSizeBytes)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = updateState.info.releaseNotes.take(260),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(
+                            onClick = { onDownloadUpdate(updateState.info) },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = DawnAmber,
+                                contentColor = InkMidnight
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("download_update_button")
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Unduh & Pasang")
+                        }
+                    }
+
+                    is AppUpdateState.Downloading -> {
+                        Text(
+                            text = "Mengunduh v${updateState.info.versionName}...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = WarmGold
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        if (updateState.progress >= 0f) {
+                            LinearProgressIndicator(
+                                progress = { updateState.progress },
+                                color = DawnAmber,
+                                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "${FajarAppUpdater.formatBytes(updateState.downloadedBytes)} / ${FajarAppUpdater.formatBytes(updateState.totalBytes)} (${(updateState.progress * 100).toInt()}%)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                color = DawnAmber,
+                                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Terunduh: ${FajarAppUpdater.formatBytes(updateState.downloadedBytes)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = onCancelDownload,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("cancel_update_download_button")
+                        ) {
+                            Text("Batalkan Unduhan", color = AlertRose)
+                        }
+                    }
+
+                    is AppUpdateState.ReadyToInstall -> {
+                        Text(
+                            text = if (updateState.needsPermission) {
+                                "Unduhan selesai. Aktifkan izin instal aplikasi dari sumber ini di Pengaturan, lalu tekan tombol di bawah."
+                            } else {
+                                "APK v${updateState.info.versionName} siap dipasang. File akan terhapus otomatis setelah instalasi selesai."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CalmSage
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(
+                            onClick = onInstallUpdate,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = DawnAmber,
+                                contentColor = InkMidnight
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("install_update_button")
+                        ) {
+                            Icon(Icons.Rounded.InstallMobile, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (updateState.needsPermission) "Izinkan & Pasang" else "Pasang Sekarang")
+                        }
+                    }
+
+                    is AppUpdateState.Error -> {
+                        Text(
+                            text = updateState.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AlertRose
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = { onCheckUpdate(updateSource) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("retry_update_button")
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Coba Cek Lagi")
+                        }
+                    }
+                }
+            }
+
             if (!hasNotificationPermission) {
                 OutlinedButton(
                     onClick = onRequestNotificationPermission,
@@ -388,7 +658,7 @@ fun SettingsSheet(
 
             Button(
                 onClick = {
-                    onSave(speechRate, speechPitch, targetHours * 60, displayName)
+                    onSave(speechRate, speechPitch, targetHours * 60, displayName, updateSource)
                     onDismiss()
                 },
                 shape = RoundedCornerShape(16.dp),
@@ -402,27 +672,6 @@ fun SettingsSheet(
                     .testTag("save_settings_button")
             ) {
                 Text("Simpan Pengaturan")
-            }
-
-            OutlinedButton(
-                onClick = {
-                    onDismiss()
-                    onSignOut()
-                },
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("sign_out_button")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.Logout,
-                    contentDescription = null,
-                    tint = AlertRose,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(stringResource(R.string.sign_out), color = AlertRose)
             }
         }
     }

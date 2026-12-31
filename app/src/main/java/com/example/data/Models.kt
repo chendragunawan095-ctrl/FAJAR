@@ -1,11 +1,5 @@
 package com.example.data
 
-import androidx.annotation.Keep
-import com.google.firebase.Timestamp
-import com.google.firebase.firestore.DocumentId
-import com.google.firebase.firestore.IgnoreExtraProperties
-import com.google.firebase.firestore.ServerTimestamp
-
 sealed interface UiState<out T> {
     data object Idle : UiState<Nothing>
     data object Loading : UiState<Nothing>
@@ -101,11 +95,8 @@ enum class VoicePersona(
     }
 }
 
-@Keep
-@IgnoreExtraProperties
 data class AlarmRecord(
-    @DocumentId val id: String = "",
-    val userId: String = "",
+    val id: String = "",
     val label: String = "Bangun Pagi",
     val hour: Int = 6,
     val minute: Int = 0,
@@ -115,8 +106,8 @@ data class AlarmRecord(
     val greetingText: String = VoicePersona.LEMBUT.presets.first(),
     val toneKey: String = AlarmTone.FAJAR_LEMBUT.key,
     val voiceStyle: String = VoicePersona.LEMBUT.key,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis()
 ) {
     fun formattedTime(): String = "%02d:%02d".format(hour, minute)
 
@@ -139,19 +130,15 @@ data class AlarmRecord(
     }
 }
 
-@Keep
-@IgnoreExtraProperties
 data class SleepSession(
-    @DocumentId val id: String = "",
-    val userId: String = "",
+    val id: String = "",
     val bedtimeMillis: Long = 0L,
     val wakeTimeMillis: Long = 0L,
     val durationMinutes: Int = 0,
     val quality: Int = 3,
     val mood: String = SleepMood.TENANG.key,
     val note: String? = null,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val createdAtMillis: Long = System.currentTimeMillis()
 ) {
     fun formattedDuration(): String {
         val hours = durationMinutes / 60
@@ -160,11 +147,8 @@ data class SleepSession(
     }
 }
 
-@Keep
-@IgnoreExtraProperties
 data class SavedMusicTrack(
-    @DocumentId val id: String = "",
-    val userId: String = "",
+    val id: String = "",
     val title: String = "",
     val artist: String = "",
     val genre: String = "",
@@ -172,21 +156,17 @@ data class SavedMusicTrack(
     val bpm: Int = 80,
     val reason: String = "",
     val searchQuery: String = "",
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val createdAtMillis: Long = System.currentTimeMillis()
 )
 
-@Keep
-@IgnoreExtraProperties
 data class UserPreferences(
-    val userId: String = "",
     val speechRate: Double = 0.95,
     val speechPitch: Double = 1.0,
     val targetSleepMinutes: Int = 480,
     val displayName: String = "",
     val activeSleepStartMillis: Long = 0L,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val updateSource: String = "",
+    val updatedAtMillis: Long = System.currentTimeMillis()
 )
 
 data class MusicRecommendation(

@@ -713,7 +713,6 @@ private fun AlarmEditorSheet(
                 onClick = {
                     val record = AlarmRecord(
                         id = initial?.id.orEmpty(),
-                        userId = initial?.userId.orEmpty(),
                         label = label.trim().ifEmpty { "Bangun Pagi" },
                         hour = timePickerState.hour,
                         minute = timePickerState.minute,

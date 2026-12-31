@@ -21,8 +21,12 @@ import com.example.data.SleepSession
 import com.example.data.UiState
 import com.example.data.UserPreferences
 import com.example.data.VoicePersona
-import com.google.firebase.firestore.FirebaseFirestoreException
+import com.example.update.AppUpdateInfo
+import com.example.update.AppUpdateState
+import com.example.update.FajarAppUpdater
+import android.content.Context
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,11 +63,8 @@ class FajarViewModel(
         .onEach { alarms -> alarmScheduler.syncAlarms(alarms) }
         .map<List<AlarmRecord>, UiState<List<AlarmRecord>>> { UiState.Success(it) }
         .catch { error ->
-            val fsError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (fsError == null && error is CancellationException) throw error
-            emit(UiState.Error((fsError ?: error).localizedMessage ?: "Gagal memuat daftar alarm."))
+            if (error is CancellationException) throw error
+            emit(UiState.Error(error.localizedMessage ?: "Gagal memuat daftar alarm."))
         }
         .stateIn(
             scope = viewModelScope,
@@ -74,11 +75,8 @@ class FajarViewModel(
     val sleepSessionsState: StateFlow<UiState<List<SleepSession>>> = repository.observeSleepSessions()
         .map<List<SleepSession>, UiState<List<SleepSession>>> { UiState.Success(it) }
         .catch { error ->
-            val fsError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (fsError == null && error is CancellationException) throw error
-            emit(UiState.Error((fsError ?: error).localizedMessage ?: "Gagal memuat catatan tidur."))
+            if (error is CancellationException) throw error
+            emit(UiState.Error(error.localizedMessage ?: "Gagal memuat catatan tidur."))
         }
         .stateIn(
             scope = viewModelScope,
@@ -89,11 +87,8 @@ class FajarViewModel(
     val savedMusicState: StateFlow<UiState<List<SavedMusicTrack>>> = repository.observeSavedMusic()
         .map<List<SavedMusicTrack>, UiState<List<SavedMusicTrack>>> { UiState.Success(it) }
         .catch { error ->
-            val fsError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (fsError == null && error is CancellationException) throw error
-            emit(UiState.Error((fsError ?: error).localizedMessage ?: "Gagal memuat lagu favorit."))
+            if (error is CancellationException) throw error
+            emit(UiState.Error(error.localizedMessage ?: "Gagal memuat lagu favorit."))
         }
         .stateIn(
             scope = viewModelScope,
@@ -103,10 +98,7 @@ class FajarViewModel(
 
     val preferencesState: StateFlow<UserPreferences> = repository.observePreferences()
         .catch { error ->
-            val fsError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (fsError == null && error is CancellationException) throw error
+            if (error is CancellationException) throw error
             Log.e(TAG, "Failed to observe preferences", error)
         }
         .stateIn(
@@ -135,6 +127,11 @@ class FajarViewModel(
 
     private val _isGeneratingGreeting = MutableStateFlow(false)
     val isGeneratingGreeting: StateFlow<Boolean> = _isGeneratingGreeting.asStateFlow()
+
+    private val _updateState = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
+    val updateState: StateFlow<AppUpdateState> = _updateState.asStateFlow()
+
+    private var updateDownloadJob: Job? = null
 
     fun selectMusicMood(mood: MusicMoodPreset) {
         _selectedMood.value = mood
@@ -392,7 +389,8 @@ class FajarViewModel(
         speechRate: Double,
         speechPitch: Double,
         targetSleepMinutes: Int,
-        displayName: String
+        displayName: String,
+        updateSource: String = preferencesState.value.updateSource
     ) {
         viewModelScope.launch {
             val current = preferencesState.value
@@ -400,12 +398,102 @@ class FajarViewModel(
                 speechRate = speechRate.coerceIn(0.5, 1.8),
                 speechPitch = speechPitch.coerceIn(0.5, 1.8),
                 targetSleepMinutes = targetSleepMinutes.coerceIn(240, 720),
-                displayName = displayName.trim().take(80)
+                displayName = displayName.trim().take(80),
+                updateSource = updateSource.trim().take(240)
             )
             repository.savePreferences(updated)
                 .onSuccess { _events.tryEmit("Pengaturan disimpan.") }
                 .onFailure { err -> _events.tryEmit(err.localizedMessage ?: "Gagal menyimpan pengaturan.") }
         }
+    }
+
+    // --- In-App Update ---
+
+    fun checkForAppUpdate(sourceOverride: String? = null) {
+        val rawSource = (sourceOverride ?: preferencesState.value.updateSource).trim()
+        if (rawSource.isEmpty()) {
+            _updateState.value = AppUpdateState.Error(
+                "Isi sumber atau URL HTTPS pembaruan terlebih dahulu."
+            )
+            return
+        }
+        viewModelScope.launch {
+            if (rawSource != preferencesState.value.updateSource) {
+                repository.savePreferences(preferencesState.value.copy(updateSource = rawSource.take(240)))
+            }
+            _updateState.value = AppUpdateState.Checking
+            val result = FajarAppUpdater.checkForUpdate(rawSource)
+            result.onSuccess { info ->
+                _updateState.value = if (info == null) {
+                    AppUpdateState.UpToDate(com.example.BuildConfig.VERSION_NAME)
+                } else {
+                    AppUpdateState.UpdateAvailable(info)
+                }
+            }.onFailure { err ->
+                _updateState.value = AppUpdateState.Error(
+                    err.localizedMessage ?: "Gagal memeriksa pembaruan."
+                )
+            }
+        }
+    }
+
+    fun downloadAndInstallUpdate(context: Context, info: AppUpdateInfo) {
+        val appContext = context.applicationContext
+        updateDownloadJob?.cancel()
+        updateDownloadJob = viewModelScope.launch {
+            _updateState.value = AppUpdateState.Downloading(info, 0L, info.fileSizeBytes)
+            val result = FajarAppUpdater.downloadApk(appContext, info) { downloaded, total ->
+                _updateState.value = AppUpdateState.Downloading(info, downloaded, total)
+            }
+            result.onSuccess { file ->
+                val canInstall = FajarAppUpdater.canInstallPackages(appContext)
+                _updateState.value = AppUpdateState.ReadyToInstall(
+                    info = info,
+                    apkPath = file.absolutePath,
+                    needsPermission = !canInstall
+                )
+                if (canInstall) {
+                    FajarAppUpdater.launchApkInstaller(appContext, file.absolutePath)
+                        .onFailure { err ->
+                            _updateState.value = AppUpdateState.Error(
+                                err.localizedMessage ?: "Gagal membuka pemasang aplikasi."
+                            )
+                        }
+                } else {
+                    FajarAppUpdater.launchInstallUnknownAppsSettings(appContext)
+                    _events.tryEmit("Izinkan pemasangan aplikasi dari sumber ini, lalu tekan Pasang Sekarang.")
+                }
+            }.onFailure { err ->
+                _updateState.value = AppUpdateState.Error(
+                    err.localizedMessage ?: "Gagal mengunduh pembaruan."
+                )
+            }
+        }
+    }
+
+    fun cancelUpdateDownload(context: Context) {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+        FajarAppUpdater.deleteAllUpdateFiles(context.applicationContext)
+        _updateState.value = AppUpdateState.Idle
+        _events.tryEmit("Unduhan pembaruan dibatalkan.")
+    }
+
+    fun installDownloadedUpdate(context: Context) {
+        val ready = _updateState.value as? AppUpdateState.ReadyToInstall ?: return
+        val appContext = context.applicationContext
+        if (!FajarAppUpdater.canInstallPackages(appContext)) {
+            FajarAppUpdater.launchInstallUnknownAppsSettings(appContext)
+            _events.tryEmit("Aktifkan izin instal aplikasi dari Fajar terlebih dahulu.")
+            return
+        }
+        _updateState.value = ready.copy(needsPermission = false)
+        FajarAppUpdater.launchApkInstaller(appContext, ready.apkPath)
+            .onFailure { err ->
+                _updateState.value = AppUpdateState.Error(
+                    err.localizedMessage ?: "Gagal membuka pemasang aplikasi."
+                )
+            }
     }
 
     // --- AI Features ---

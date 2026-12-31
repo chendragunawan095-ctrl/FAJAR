@@ -42,10 +42,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,7 +53,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -63,7 +60,6 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.alarm.AlarmConstants
 import com.example.alarm.AlarmScheduler
 import com.example.alarm.IndonesianVoiceEngine
-import com.example.auth.performSignOut
 import com.example.data.ActiveRingingAlarm
 import com.example.data.FajarAiRepository
 import com.example.data.FajarRepository
@@ -73,7 +69,6 @@ import com.example.ui.FajarViewModel
 import com.example.ui.components.SanctuaryBackdrop
 import com.example.ui.screens.AlarmRingingOverlay
 import com.example.ui.screens.AlarmScreen
-import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.MusicScreen
 import com.example.ui.screens.SettingsSheet
@@ -84,9 +79,7 @@ import com.example.ui.theme.FajarTheme
 import com.example.ui.theme.MutedSlate
 import com.example.ui.theme.SerenityBlue
 import com.example.ui.theme.WarmGold
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
+import com.example.update.FajarAppUpdater
 
 class MainActivity : ComponentActivity() {
 
@@ -100,6 +93,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         AlarmScheduler(this).ensureNotificationChannel()
+        FajarAppUpdater.cleanupInstalledOrStaleApks(this)
         pendingAlarmState.value = extractRingingAlarm(intent)
 
         setContent {
@@ -138,28 +132,10 @@ private fun FajarAppRoot(
     pendingAlarm: ActiveRingingAlarm?,
     onPendingAlarmConsumed: () -> Unit
 ) {
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
-        }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
-    }
-
-    if (currentUser == null) {
-        AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
-    } else {
-        val uid = currentUser!!.uid
-        key(uid) {
-            FajarAuthenticatedShell(
-                currentUserId = uid,
-                userEmail = currentUser?.email,
-                pendingAlarm = pendingAlarm,
-                onPendingAlarmConsumed = onPendingAlarmConsumed
-            )
-        }
-    }
+    FajarMainShell(
+        pendingAlarm = pendingAlarm,
+        onPendingAlarmConsumed = onPendingAlarmConsumed
+    )
 }
 
 private data class NavItem(
@@ -178,15 +154,11 @@ private val navItems = listOf(
 )
 
 @Composable
-private fun FajarAuthenticatedShell(
-    currentUserId: String,
-    userEmail: String?,
+private fun FajarMainShell(
     pendingAlarm: ActiveRingingAlarm?,
     onPendingAlarmConsumed: () -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
     val voiceEngine = remember(context) { IndonesianVoiceEngine(context) }
 
     DisposableEffect(voiceEngine) {
@@ -194,7 +166,6 @@ private fun FajarAuthenticatedShell(
     }
 
     val viewModel: FajarViewModel = viewModel(
-        key = currentUserId,
         factory = viewModelFactory {
             initializer {
                 FajarViewModel(
@@ -237,6 +208,7 @@ private fun FajarAuthenticatedShell(
     val activeRinging by viewModel.activeRingingAlarm.collectAsStateWithLifecycle()
     val voiceStatus by viewModel.voiceStatus.collectAsStateWithLifecycle()
     val isSpeaking by viewModel.isSpeaking.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(FajarTab.HOME) }
     var showSettings by remember { mutableStateOf(false) }
@@ -386,12 +358,12 @@ private fun FajarAuthenticatedShell(
 
         if (showSettings) {
             SettingsSheet(
-                userEmail = userEmail,
                 preferences = preferences,
                 voiceStatus = voiceStatus,
+                updateState = updateState,
                 onDismiss = { showSettings = false },
-                onSave = { rate, pitch, targetMin, name ->
-                    viewModel.updatePreferences(rate, pitch, targetMin, name)
+                onSave = { rate, pitch, targetMin, name, updateSource ->
+                    viewModel.updatePreferences(rate, pitch, targetMin, name, updateSource)
                 },
                 onTestVoice = { text, rate, pitch ->
                     voiceEngine.speak(text, rate.toFloat(), pitch.toFloat())
@@ -401,11 +373,17 @@ private fun FajarAuthenticatedShell(
                         notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     }
                 },
-                onSignOut = {
-                    performSignOut(
-                        credentialManager = credentialManager,
-                        scope = scope
-                    )
+                onCheckUpdate = { source ->
+                    viewModel.checkForAppUpdate(source)
+                },
+                onDownloadUpdate = { info ->
+                    viewModel.downloadAndInstallUpdate(context, info)
+                },
+                onCancelDownload = {
+                    viewModel.cancelUpdateDownload(context)
+                },
+                onInstallUpdate = {
+                    viewModel.installDownloadedUpdate(context)
                 }
             )
         }
