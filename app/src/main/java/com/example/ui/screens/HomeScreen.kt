@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.AlarmRecord
+import com.example.data.AssistantVoice
 import com.example.data.FajarTab
 import com.example.data.MorningBriefing
 import com.example.data.SavedMusicTrack
@@ -101,12 +102,14 @@ fun HomeScreen(
     briefingState: UiState<MorningBriefing>,
     weatherState: UiState<WeatherSummary>,
     selectedPersona: VoicePersona,
+    selectedAssistantVoice: AssistantVoice,
     isSpeaking: Boolean,
     postNotificationsGranted: Boolean,
     listenerAccessGranted: Boolean,
     findNextAlarm: (List<AlarmRecord>) -> AlarmRecord?,
     getCountdown: (AlarmRecord) -> String,
     onSelectPersona: (VoicePersona) -> Unit,
+    onSelectAssistantVoice: (AssistantVoice) -> Unit,
     onGenerateBriefing: (Boolean) -> Unit,
     onRefreshWeather: () -> Unit,
     onSpeakText: (String) -> Unit,
@@ -309,7 +312,7 @@ fun HomeScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Bahasa Indonesia · AI & TTS",
+                                text = "Asisten ${selectedAssistantVoice.displayName} · Suara AI Natural",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -365,6 +368,61 @@ fun HomeScreen(
                                     text = persona.displayName,
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                                     color = if (selected) accent else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Text(
+                    text = "Karakter Asisten Wanita",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AssistantVoice.entries.forEach { voice ->
+                        val selected = voice == selectedAssistantVoice
+                        val accent = when (voice) {
+                            AssistantVoice.NARA -> WarmGold
+                            AssistantVoice.KIRANA -> CalmSage
+                            AssistantVoice.SINTA -> SerenityBlue
+                            AssistantVoice.TARI -> DawnAmber
+                            AssistantVoice.LARAS -> MistyLavender
+                            AssistantVoice.NADIA -> AlertRose
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) accent.copy(alpha = 0.22f) else ElevatedDusk,
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) accent else HairlineDusk.copy(alpha = 0.55f)
+                            ),
+                            modifier = Modifier
+                                .height(50.dp)
+                                .clickable { onSelectAssistantVoice(voice) }
+                                .testTag("home_assistant_${voice.key}")
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp)
+                            ) {
+                                Text(
+                                    text = voice.displayName,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = if (selected) accent else MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = voice.subtitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }

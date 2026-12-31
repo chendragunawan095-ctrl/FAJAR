@@ -26,6 +26,7 @@ class AlarmReceiver : BroadcastReceiver() {
         val maxSnoozeCount = intent.getIntExtra(AlarmConstants.EXTRA_ALARM_MAX_SNOOZE, 3)
         val fadeInEnabled = intent.getBooleanExtra(AlarmConstants.EXTRA_ALARM_FADE_IN, true)
         val snoozeUsedCount = intent.getIntExtra(AlarmConstants.EXTRA_ALARM_SNOOZE_USED, 0)
+        val assistantVoice = intent.getStringExtra(AlarmConstants.EXTRA_ALARM_ASSISTANT_VOICE).orEmpty()
 
         AlarmScheduler(context).ensureNotificationChannel()
 
@@ -43,6 +44,7 @@ class AlarmReceiver : BroadcastReceiver() {
             putExtra(AlarmConstants.EXTRA_ALARM_MAX_SNOOZE, maxSnoozeCount)
             putExtra(AlarmConstants.EXTRA_ALARM_FADE_IN, fadeInEnabled)
             putExtra(AlarmConstants.EXTRA_ALARM_SNOOZE_USED, snoozeUsedCount)
+            putExtra(AlarmConstants.EXTRA_ALARM_ASSISTANT_VOICE, assistantVoice)
         }
 
         val fullScreenPendingIntent = PendingIntent.getActivity(

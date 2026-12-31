@@ -31,6 +31,7 @@ import com.example.alarm.AmbientSoundEngine
 import com.example.alarm.AmbientSoundState
 import com.example.data.AlarmBackupManager
 import com.example.data.AmbientSound
+import com.example.data.AssistantVoice
 import com.example.data.WakeChallenge
 import com.example.data.WeatherRepository
 import com.example.data.WeatherSummary
@@ -69,6 +70,7 @@ class FajarViewModel(
 
     val voiceStatus: StateFlow<VoiceEngineStatus> = voiceEngine.status
     val isSpeaking: StateFlow<Boolean> = voiceEngine.isSpeaking
+    val isCachingVoice: StateFlow<Boolean> = voiceEngine.isCaching
     val ambientState: StateFlow<AmbientSoundState> = ambientSoundEngine.state
 
     val alarmsState: StateFlow<UiState<List<AlarmRecord>>> = repository.observeAlarms()
@@ -142,6 +144,9 @@ class FajarViewModel(
     private val _selectedPersona = MutableStateFlow(VoicePersona.LEMBUT)
     val selectedPersona: StateFlow<VoicePersona> = _selectedPersona.asStateFlow()
 
+    private val _selectedAssistantVoice = MutableStateFlow(AssistantVoice.NARA)
+    val selectedAssistantVoice: StateFlow<AssistantVoice> = _selectedAssistantVoice.asStateFlow()
+
     private val _activeRingingAlarm = MutableStateFlow<ActiveRingingAlarm?>(null)
     val activeRingingAlarm: StateFlow<ActiveRingingAlarm?> = _activeRingingAlarm.asStateFlow()
 
@@ -179,6 +184,10 @@ class FajarViewModel(
                     lastFetchedWeatherCity = city
                     refreshWeather(city, silent = true)
                 }
+                val savedVoice = AssistantVoice.fromKey(prefs.assistantVoice)
+                if (_selectedAssistantVoice.value != savedVoice) {
+                    _selectedAssistantVoice.value = savedVoice
+                }
             }
         }
     }
@@ -203,15 +212,40 @@ class FajarViewModel(
         _selectedPersona.value = persona
     }
 
+    fun selectAssistantVoice(voice: AssistantVoice, previewSample: Boolean = false) {
+        _selectedAssistantVoice.value = voice
+        viewModelScope.launch {
+            val current = preferencesState.value
+            if (current.assistantVoice != voice.key) {
+                repository.savePreferences(current.copy(assistantVoice = voice.key))
+            }
+        }
+        if (previewSample) {
+            speakWithPersona(voice.sampleText, _selectedPersona.value, voice)
+        }
+    }
+
     fun saveAlarm(alarm: AlarmRecord) {
         viewModelScope.launch {
-            val result = repository.saveAlarm(alarm)
+            val effectiveVoice = alarm.assistantVoice.ifBlank { _selectedAssistantVoice.value.key }
+            val prepared = alarm.copy(assistantVoice = effectiveVoice)
+            val result = repository.saveAlarm(prepared)
             result.onSuccess { newId ->
-                val saved = alarm.copy(id = newId)
+                val saved = prepared.copy(id = newId)
+                if (saved.speakGreeting && saved.greetingText.isNotBlank()) {
+                    val persona = VoicePersona.fromKey(saved.voiceStyle)
+                    val voice = AssistantVoice.fromKey(effectiveVoice)
+                    voiceEngine.prefetch(saved.greetingText, persona, voice)
+                }
                 if (saved.enabled) {
                     alarmScheduler.schedule(saved)
                     val trigger = alarmScheduler.nextTriggerMillis(saved.hour, saved.minute, saved.repeatDays)
-                    _events.tryEmit("Alarm diatur · ${alarmScheduler.formatCountdown(trigger)}")
+                    val note = if (AlarmTone.fromKey(saved.toneKey) == AlarmTone.SUARA_AI) {
+                        " · Suara AI disimpan offline"
+                    } else {
+                        ""
+                    }
+                    _events.tryEmit("Alarm diatur · ${alarmScheduler.formatCountdown(trigger)}$note")
                 } else {
                     alarmScheduler.cancel(newId)
                     _events.tryEmit("Alarm disimpan.")
@@ -252,15 +286,34 @@ class FajarViewModel(
     fun triggerRingingAlarm(ringing: ActiveRingingAlarm) {
         _activeRingingAlarm.value = ringing
         ambientSoundEngine.stop()
-        alarmScheduler.startRingingTone(AlarmTone.fromKey(ringing.toneKey), ringing.fadeInEnabled)
-        if (ringing.speakGreeting && ringing.greetingText.isNotBlank()) {
+        val tone = AlarmTone.fromKey(ringing.toneKey)
+        val isVoiceOnlyTone = tone == AlarmTone.SUARA_AI
+        if (!isVoiceOnlyTone) {
+            alarmScheduler.startRingingTone(tone, ringing.fadeInEnabled)
+        } else {
+            alarmScheduler.stopRingingTone()
+        }
+        val shouldSpeak = isVoiceOnlyTone || ringing.speakGreeting
+        if (shouldSpeak && ringing.greetingText.isNotBlank()) {
             val persona = VoicePersona.fromKey(ringing.voiceStyle)
-            speakWithPersona(ringing.greetingText, persona)
+            val voice = AssistantVoice.fromKey(
+                ringing.assistantVoice.ifBlank { preferencesState.value.assistantVoice }
+            )
+            speakWithPersona(
+                text = ringing.greetingText,
+                persona = persona,
+                assistantVoice = voice,
+                fadeInEnabled = isVoiceOnlyTone && ringing.fadeInEnabled
+            )
         }
     }
 
     fun testAlarm(alarm: AlarmRecord) {
         val persona = VoicePersona.fromKey(alarm.voiceStyle)
+        val voice = AssistantVoice.fromKey(
+            alarm.assistantVoice.ifBlank { preferencesState.value.assistantVoice }
+        )
+        val tone = AlarmTone.fromKey(alarm.toneKey)
         val text = alarm.greetingText.ifBlank { persona.presets.first() }
         triggerRingingAlarm(
             ActiveRingingAlarm(
@@ -268,14 +321,15 @@ class FajarViewModel(
                 label = alarm.label,
                 hour = alarm.hour,
                 minute = alarm.minute,
-                speakGreeting = alarm.speakGreeting,
+                speakGreeting = alarm.speakGreeting || tone == AlarmTone.SUARA_AI,
                 greetingText = text,
                 toneKey = alarm.toneKey,
                 voiceStyle = persona.key,
                 challengeType = WakeChallenge.fromKey(alarm.challengeType).key,
                 maxSnoozeCount = alarm.maxSnoozeCount.coerceIn(0, 5),
                 fadeInEnabled = alarm.fadeInEnabled,
-                snoozeUsedCount = 0
+                snoozeUsedCount = 0,
+                assistantVoice = voice.key
             )
         )
     }
@@ -302,7 +356,8 @@ class FajarViewModel(
             maxSnoozeCount = current.maxSnoozeCount,
             fadeInEnabled = current.fadeInEnabled,
             snoozeUsedCount = current.snoozeUsedCount,
-            snoozeMinutes = snoozeMinutes
+            snoozeMinutes = snoozeMinutes,
+            assistantVoice = current.assistantVoice
         )
         _activeRingingAlarm.value = null
         _events.tryEmit("Alarm ditunda $snoozeMinutes menit.")
@@ -318,8 +373,11 @@ class FajarViewModel(
     fun replayActiveGreeting() {
         val current = _activeRingingAlarm.value ?: return
         val persona = VoicePersona.fromKey(current.voiceStyle)
+        val voice = AssistantVoice.fromKey(
+            current.assistantVoice.ifBlank { preferencesState.value.assistantVoice }
+        )
         val text = current.greetingText.ifBlank { persona.presets.first() }
-        speakWithPersona(text, persona)
+        speakWithPersona(text, persona, voice)
     }
 
     fun previewTone(tone: AlarmTone) {
@@ -330,16 +388,34 @@ class FajarViewModel(
         alarmScheduler.stopTonePreview()
     }
 
-    fun speakText(text: String) {
+    fun speakText(text: String, assistantVoice: AssistantVoice = _selectedAssistantVoice.value) {
         val prefs = preferencesState.value
-        voiceEngine.speak(text, prefs.speechRate.toFloat(), prefs.speechPitch.toFloat())
+        voiceEngine.speak(
+            text = text,
+            rate = prefs.speechRate.toFloat(),
+            pitch = prefs.speechPitch.toFloat(),
+            persona = _selectedPersona.value,
+            assistantVoice = assistantVoice
+        )
     }
 
-    fun speakWithPersona(text: String, persona: VoicePersona) {
+    fun speakWithPersona(
+        text: String,
+        persona: VoicePersona,
+        assistantVoice: AssistantVoice = _selectedAssistantVoice.value,
+        fadeInEnabled: Boolean = false
+    ) {
         val prefs = preferencesState.value
         val rate = (prefs.speechRate.toFloat() * persona.rateFactor).coerceIn(0.6f, 1.55f)
         val pitch = (prefs.speechPitch.toFloat() * persona.pitchFactor).coerceIn(0.65f, 1.5f)
-        voiceEngine.speak(text, rate, pitch, persona)
+        voiceEngine.speak(
+            text = text,
+            rate = rate,
+            pitch = pitch,
+            persona = persona,
+            assistantVoice = assistantVoice,
+            fadeInEnabled = fadeInEnabled
+        )
     }
 
     fun generateAlarmGreetingText(
@@ -347,6 +423,7 @@ class FajarViewModel(
         label: String,
         hour: Int,
         minute: Int,
+        assistantVoice: AssistantVoice = _selectedAssistantVoice.value,
         onGenerated: (String) -> Unit
     ) {
         viewModelScope.launch {
@@ -355,7 +432,7 @@ class FajarViewModel(
                 val text = aiRepository.generateAlarmGreeting(persona, label, hour, minute)
                 if (text.isNotBlank()) {
                     onGenerated(text)
-                    speakWithPersona(text, persona)
+                    speakWithPersona(text, persona, assistantVoice)
                 } else {
                     _events.tryEmit("AI mengembalikan kalimat kosong, coba lagi.")
                 }
@@ -612,11 +689,13 @@ class FajarViewModel(
         bedtimeReminderEnabled: Boolean = preferencesState.value.bedtimeReminderEnabled,
         weatherCity: String = preferencesState.value.weatherCity,
         morningRoutine: String = preferencesState.value.morningRoutine,
-        backupWebhookUrl: String = preferencesState.value.backupWebhookUrl
+        backupWebhookUrl: String = preferencesState.value.backupWebhookUrl,
+        assistantVoice: String = preferencesState.value.assistantVoice
     ) {
         viewModelScope.launch {
             val current = preferencesState.value
             val cleanCity = weatherCity.trim().ifEmpty { "Jakarta" }.take(60)
+            val cleanVoice = AssistantVoice.fromKey(assistantVoice)
             val updated = current.copy(
                 speechRate = speechRate.coerceIn(0.5, 1.8),
                 speechPitch = speechPitch.coerceIn(0.5, 1.8),
@@ -626,8 +705,10 @@ class FajarViewModel(
                 bedtimeReminderEnabled = bedtimeReminderEnabled,
                 weatherCity = cleanCity,
                 morningRoutine = morningRoutine.trim().take(300),
-                backupWebhookUrl = backupWebhookUrl.trim().take(400)
+                backupWebhookUrl = backupWebhookUrl.trim().take(400),
+                assistantVoice = cleanVoice.key
             )
+            _selectedAssistantVoice.value = cleanVoice
             repository.savePreferences(updated)
                 .onSuccess {
                     val alarms = (alarmsState.value as? UiState.Success)?.data.orEmpty()

@@ -53,6 +53,7 @@ object AlarmBackupManager {
                     .put("challengeType", a.challengeType)
                     .put("maxSnoozeCount", a.maxSnoozeCount)
                     .put("fadeInEnabled", a.fadeInEnabled)
+                    .put("assistantVoice", a.assistantVoice)
                     .put("createdAtMillis", a.createdAtMillis)
                     .put("updatedAtMillis", a.updatedAtMillis)
             )
@@ -100,6 +101,7 @@ object AlarmBackupManager {
             .put("weatherCity", p.weatherCity)
             .put("morningRoutine", p.morningRoutine)
             .put("backupWebhookUrl", p.backupWebhookUrl)
+            .put("assistantVoice", p.assistantVoice)
 
         return JSONObject()
             .put("app", BACKUP_APP_ID)
@@ -141,6 +143,7 @@ object AlarmBackupManager {
                     challengeType = o.optString("challengeType", WakeChallenge.NONE.key),
                     maxSnoozeCount = o.optInt("maxSnoozeCount", 3),
                     fadeInEnabled = o.optBoolean("fadeInEnabled", true),
+                    assistantVoice = o.optString("assistantVoice", ""),
                     createdAtMillis = o.optLong("createdAtMillis", System.currentTimeMillis()),
                     updatedAtMillis = o.optLong("updatedAtMillis", System.currentTimeMillis())
                 )
@@ -188,7 +191,8 @@ object AlarmBackupManager {
                 bedtimeReminderEnabled = pObj.optBoolean("bedtimeReminderEnabled", false),
                 weatherCity = pObj.optString("weatherCity", "Jakarta").ifBlank { "Jakarta" },
                 morningRoutine = pObj.optString("morningRoutine"),
-                backupWebhookUrl = pObj.optString("backupWebhookUrl")
+                backupWebhookUrl = pObj.optString("backupWebhookUrl"),
+                assistantVoice = pObj.optString("assistantVoice", AssistantVoice.NARA.key)
             )
 
             Result.success(

@@ -23,10 +23,14 @@ class AlarmRingPlayer(private val context: Context) {
 
     fun start(tone: AlarmTone, fadeInEnabled: Boolean) {
         stop()
+        if (tone == AlarmTone.SUARA_AI) {
+            return
+        }
         val type = when (tone) {
             AlarmTone.NADA_KLASIK -> RingtoneManager.TYPE_ALARM
             AlarmTone.FAJAR_LEMBUT, AlarmTone.MELODI_SENJA -> RingtoneManager.TYPE_NOTIFICATION
             AlarmTone.EMBUN_PAGI, AlarmTone.KICAU_ALAM -> RingtoneManager.TYPE_RINGTONE
+            AlarmTone.SUARA_AI -> return
         }
         val uri = RingtoneManager.getDefaultUri(type)
             ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)

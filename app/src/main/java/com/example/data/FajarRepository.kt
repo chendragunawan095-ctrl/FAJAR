@@ -39,12 +39,13 @@ class FajarRepository(private val database: FajarDatabase) {
                 enabled = alarm.enabled,
                 repeatDaysCsv = cleanDays.joinToString(","),
                 speakGreeting = alarm.speakGreeting,
-                greetingText = alarm.greetingText.trim().take(400),
+                greetingText = alarm.greetingText.trim().take(500),
                 toneKey = AlarmTone.fromKey(alarm.toneKey).key,
                 voiceStyle = VoicePersona.fromKey(alarm.voiceStyle).key,
                 challengeType = WakeChallenge.fromKey(alarm.challengeType).key,
                 maxSnoozeCount = alarm.maxSnoozeCount.coerceIn(0, 5),
                 fadeInEnabled = alarm.fadeInEnabled,
+                assistantVoice = alarm.assistantVoice.trim().takeIf { it.isNotEmpty() }?.let { AssistantVoice.fromKey(it).key } ?: "",
                 createdAtMillis = createdAt,
                 updatedAtMillis = now
             )
@@ -194,6 +195,7 @@ class FajarRepository(private val database: FajarDatabase) {
                 weatherCity = prefs.weatherCity.trim().ifEmpty { "Jakarta" }.take(60),
                 morningRoutine = prefs.morningRoutine.trim().take(300),
                 backupWebhookUrl = prefs.backupWebhookUrl.trim().take(400),
+                assistantVoice = AssistantVoice.fromKey(prefs.assistantVoice).key,
                 updatedAtMillis = System.currentTimeMillis()
             )
             userPreferencesDao.upsertPreferences(entity)
@@ -243,12 +245,13 @@ class FajarRepository(private val database: FajarDatabase) {
                     enabled = alarm.enabled,
                     repeatDaysCsv = cleanDays.joinToString(","),
                     speakGreeting = alarm.speakGreeting,
-                    greetingText = alarm.greetingText.trim().take(400),
+                    greetingText = alarm.greetingText.trim().take(500),
                     toneKey = AlarmTone.fromKey(alarm.toneKey).key,
                     voiceStyle = VoicePersona.fromKey(alarm.voiceStyle).key,
                     challengeType = WakeChallenge.fromKey(alarm.challengeType).key,
                     maxSnoozeCount = alarm.maxSnoozeCount.coerceIn(0, 5),
                     fadeInEnabled = alarm.fadeInEnabled,
+                    assistantVoice = alarm.assistantVoice.trim().takeIf { it.isNotEmpty() }?.let { AssistantVoice.fromKey(it).key } ?: "",
                     createdAtMillis = alarm.createdAtMillis.takeIf { it > 0L } ?: now,
                     updatedAtMillis = alarm.updatedAtMillis.takeIf { it > 0L } ?: now
                 )
@@ -291,6 +294,7 @@ class FajarRepository(private val database: FajarDatabase) {
                 weatherCity = p.weatherCity.trim().ifEmpty { "Jakarta" }.take(60),
                 morningRoutine = p.morningRoutine.trim().take(300),
                 backupWebhookUrl = p.backupWebhookUrl.trim().take(400),
+                assistantVoice = AssistantVoice.fromKey(p.assistantVoice).key,
                 updatedAtMillis = now
             )
 
@@ -332,6 +336,7 @@ private fun AlarmEntity.toDomain(): AlarmRecord = AlarmRecord(
     challengeType = WakeChallenge.fromKey(challengeType).key,
     maxSnoozeCount = maxSnoozeCount.coerceIn(0, 5),
     fadeInEnabled = fadeInEnabled,
+    assistantVoice = assistantVoice.trim().takeIf { it.isNotEmpty() }?.let { AssistantVoice.fromKey(it).key } ?: "",
     createdAtMillis = createdAtMillis,
     updatedAtMillis = updatedAtMillis
 )
@@ -370,5 +375,6 @@ private fun UserPreferencesEntity.toDomain(): UserPreferences = UserPreferences(
     weatherCity = weatherCity.ifBlank { "Jakarta" }.take(60),
     morningRoutine = morningRoutine.take(300),
     backupWebhookUrl = backupWebhookUrl.take(400),
+    assistantVoice = AssistantVoice.fromKey(assistantVoice).key,
     updatedAtMillis = updatedAtMillis
 )

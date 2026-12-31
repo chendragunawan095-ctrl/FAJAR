@@ -29,6 +29,7 @@ data class AlarmEntity(
     val challengeType: String = "none",
     val maxSnoozeCount: Int = 3,
     val fadeInEnabled: Boolean = true,
+    val assistantVoice: String = "",
     val createdAtMillis: Long,
     val updatedAtMillis: Long
 )
@@ -71,6 +72,7 @@ data class UserPreferencesEntity(
     val weatherCity: String = "Jakarta",
     val morningRoutine: String = "",
     val backupWebhookUrl: String = "",
+    val assistantVoice: String = "nara",
     val updatedAtMillis: Long
 )
 
@@ -162,7 +164,7 @@ interface UserPreferencesDao {
         SavedMusicEntity::class,
         UserPreferencesEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class FajarDatabase : RoomDatabase() {
@@ -195,6 +197,13 @@ abstract class FajarDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE alarms ADD COLUMN assistantVoice TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE user_preferences ADD COLUMN assistantVoice TEXT NOT NULL DEFAULT 'nara'")
+            }
+        }
+
         fun getInstance(context: Context): FajarDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -202,7 +211,7 @@ abstract class FajarDatabase : RoomDatabase() {
                     FajarDatabase::class.java,
                     "fajar_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

@@ -16,6 +16,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
@@ -107,6 +108,8 @@ import com.example.alarm.VoiceEngineStatus
 import com.example.catatan.CatatanNoticeActivity
 import com.example.data.ActiveRingingAlarm
 import com.example.data.AlarmBackupManager
+import com.example.data.AlarmTone
+import com.example.data.AssistantVoice
 import com.example.data.UserPreferences
 import com.example.data.VoicePersona
 import com.example.data.WakeChallenge
@@ -132,6 +135,7 @@ import java.util.Locale
 @Composable
 fun AlarmRingingOverlay(
     alarm: ActiveRingingAlarm,
+    isSpeaking: Boolean,
     onSnooze: () -> Unit,
     onDismiss: () -> Unit,
     onReplayGreeting: () -> Unit
@@ -140,6 +144,9 @@ fun AlarmRingingOverlay(
     val requiresChallenge = challenge != WakeChallenge.NONE
     val remainingSnooze = (alarm.maxSnoozeCount - alarm.snoozeUsedCount).coerceAtLeast(0)
     val nextSnoozeMinutes = AlarmConstants.snoozeMinutesForAttempt(alarm.snoozeUsedCount)
+    val isVoiceOnlyRingtone = remember(alarm.toneKey) {
+        AlarmTone.fromKey(alarm.toneKey) == AlarmTone.SUARA_AI
+    }
 
     BackHandler(enabled = true) {
         if (!requiresChallenge) {
@@ -148,6 +155,7 @@ fun AlarmRingingOverlay(
     }
 
     val persona = remember(alarm.voiceStyle) { VoicePersona.fromKey(alarm.voiceStyle) }
+    val assistant = remember(alarm.assistantVoice) { AssistantVoice.fromKey(alarm.assistantVoice) }
     val personaColor = when (persona) {
         VoicePersona.LEMBUT -> WarmGold
         VoicePersona.TEGAS -> AlertRose
@@ -155,12 +163,11 @@ fun AlarmRingingOverlay(
         VoicePersona.ABSURD -> MistyLavender
     }
 
-    LaunchedEffect(alarm.alarmId, alarm.speakGreeting) {
-        if (alarm.speakGreeting) {
-            while (true) {
-                delay(11_000L)
-                onReplayGreeting()
-            }
+    // Wait until the current reading finishes before replaying so typed alarm text is never cut off.
+    LaunchedEffect(alarm.alarmId, alarm.speakGreeting, isSpeaking, isVoiceOnlyRingtone) {
+        if ((alarm.speakGreeting || isVoiceOnlyRingtone) && !isSpeaking) {
+            delay(if (isVoiceOnlyRingtone) 2_200L else 5_500L)
+            onReplayGreeting()
         }
     }
 
@@ -195,7 +202,7 @@ fun AlarmRingingOverlay(
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 PillBadge(
-                    label = "${alarm.label} · ${persona.displayName}",
+                    label = "${alarm.label} · ${assistant.displayName} (${persona.displayName})",
                     icon = Icons.Outlined.GraphicEq,
                     tint = personaColor
                 )
@@ -328,8 +335,8 @@ fun SettingsSheet(
     backupBusy: Boolean,
     backupStatusMessage: String?,
     onDismiss: () -> Unit,
-    onSave: (Double, Double, Int, String, String, Boolean, String, String, String) -> Unit,
-    onTestVoice: (String, Double, Double) -> Unit,
+    onSave: (Double, Double, Int, String, String, Boolean, String, String, String, String) -> Unit,
+    onTestVoice: (String, Double, Double, AssistantVoice) -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onCheckUpdate: (String) -> Unit,
     onDownloadUpdate: (AppUpdateInfo) -> Unit,
@@ -345,6 +352,9 @@ fun SettingsSheet(
     var displayName by remember(preferences) { mutableStateOf(preferences.displayName) }
     var speechRate by remember(preferences) { mutableDoubleStateOf(preferences.speechRate) }
     var speechPitch by remember(preferences) { mutableDoubleStateOf(preferences.speechPitch) }
+    var assistantVoice by remember(preferences.assistantVoice) {
+        mutableStateOf(AssistantVoice.fromKey(preferences.assistantVoice))
+    }
     var targetHours by remember(preferences) { mutableIntStateOf((preferences.targetSleepMinutes / 60).coerceIn(4, 12)) }
     var updateSource by remember(preferences.updateSource) {
         mutableStateOf(FajarAppUpdater.effectiveUpdateSource(preferences.updateSource))
@@ -429,6 +439,63 @@ fun SettingsSheet(
 
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
+                    text = "Karakter Asisten AI Wanita",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AssistantVoice.entries.forEach { voice ->
+                        val selected = voice == assistantVoice
+                        val accent = when (voice) {
+                            AssistantVoice.NARA -> WarmGold
+                            AssistantVoice.KIRANA -> CalmSage
+                            AssistantVoice.SINTA -> SerenityBlue
+                            AssistantVoice.TARI -> DawnAmber
+                            AssistantVoice.LARAS -> MistyLavender
+                            AssistantVoice.NADIA -> AlertRose
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) accent.copy(alpha = 0.22f) else MidnightObsidian.copy(alpha = 0.45f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                            ),
+                            modifier = Modifier
+                                .height(54.dp)
+                                .clickable {
+                                    assistantVoice = voice
+                                    onTestVoice(voice.sampleText, speechRate, speechPitch, voice)
+                                }
+                                .testTag("settings_assistant_${voice.key}")
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.Center,
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            ) {
+                                Text(
+                                    text = voice.displayName,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = if (selected) accent else MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = voice.subtitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
                     text = "Kecepatan Bicara: ${String.format(Locale.US, "%.2fx", speechRate)}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -455,14 +522,19 @@ fun SettingsSheet(
                 OutlinedButton(
                     onClick = {
                         val name = displayName.ifBlank { "Sahabat" }
-                        onTestVoice("Halo $name, ini adalah contoh suara bahasa Indonesia dari aplikasi ALARM-IN.", speechRate, speechPitch)
+                        onTestVoice(
+                            "Halo $name, aku ${assistantVoice.displayName}. ${assistantVoice.sampleText}",
+                            speechRate,
+                            speechPitch,
+                            assistantVoice
+                        )
                     },
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.height(48.dp)
                 ) {
                     Icon(Icons.Outlined.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Uji Suara Sekarang")
+                    Text("Uji Suara ${assistantVoice.displayName}")
                 }
             }
 
@@ -897,7 +969,8 @@ fun SettingsSheet(
                         bedtimeReminderEnabled,
                         weatherCity,
                         morningRoutine,
-                        backupWebhookUrl
+                        backupWebhookUrl,
+                        assistantVoice.key
                     )
                     onDismiss()
                 },

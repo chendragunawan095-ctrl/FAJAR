@@ -64,6 +64,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.AlarmRecord
 import com.example.data.AlarmTone
+import com.example.data.AssistantVoice
 import com.example.data.UiState
 import com.example.data.VoicePersona
 import com.example.data.WakeChallenge
@@ -90,6 +91,7 @@ import androidx.compose.ui.graphics.Color
 @Composable
 fun AlarmScreen(
     alarmsState: UiState<List<AlarmRecord>>,
+    defaultAssistantVoice: AssistantVoice,
     isGeneratingGreeting: Boolean,
     getCountdown: (AlarmRecord) -> String,
     onSaveAlarm: (AlarmRecord) -> Unit,
@@ -98,8 +100,8 @@ fun AlarmScreen(
     onTestAlarm: (AlarmRecord) -> Unit,
     onPreviewTone: (AlarmTone) -> Unit,
     onStopTonePreview: () -> Unit,
-    onSpeakSample: (String, VoicePersona) -> Unit,
-    onGenerateGreeting: (VoicePersona, String, Int, Int, (String) -> Unit) -> Unit,
+    onSpeakSample: (String, VoicePersona, AssistantVoice) -> Unit,
+    onGenerateGreeting: (VoicePersona, AssistantVoice, String, Int, Int, (String) -> Unit) -> Unit,
     contentPadding: PaddingValues
 ) {
     var editingAlarm by remember { mutableStateOf<AlarmRecord?>(null) }
@@ -192,6 +194,7 @@ fun AlarmScreen(
                         items(alarms, key = { it.id }) { alarm ->
                             AlarmItemCard(
                                 alarm = alarm,
+                                defaultAssistantVoice = defaultAssistantVoice,
                                 countdown = if (alarm.enabled) getCountdown(alarm) else "Nonaktif",
                                 onToggle = { checked -> onToggleAlarm(alarm, checked) },
                                 onEdit = {
@@ -233,6 +236,7 @@ fun AlarmScreen(
     if (showEditor) {
         AlarmEditorSheet(
             initial = editingAlarm,
+            defaultAssistantVoice = defaultAssistantVoice,
             isGeneratingGreeting = isGeneratingGreeting,
             onDismiss = {
                 onStopTonePreview()
@@ -257,9 +261,19 @@ private fun personaAccent(persona: VoicePersona): Color = when (persona) {
     VoicePersona.ABSURD -> MistyLavender
 }
 
+private fun assistantAccent(voice: AssistantVoice): Color = when (voice) {
+    AssistantVoice.NARA -> WarmGold
+    AssistantVoice.KIRANA -> CalmSage
+    AssistantVoice.SINTA -> SerenityBlue
+    AssistantVoice.TARI -> DawnAmber
+    AssistantVoice.LARAS -> MistyLavender
+    AssistantVoice.NADIA -> AlertRose
+}
+
 @Composable
 private fun AlarmItemCard(
     alarm: AlarmRecord,
+    defaultAssistantVoice: AssistantVoice,
     countdown: String,
     onToggle: (Boolean) -> Unit,
     onEdit: () -> Unit,
@@ -315,12 +329,18 @@ private fun AlarmItemCard(
                 icon = Icons.Outlined.NotificationsActive,
                 tint = if (alarm.enabled) WarmGold else MaterialTheme.colorScheme.onSurfaceVariant
             )
-            if (alarm.speakGreeting) {
+            val tone = AlarmTone.fromKey(alarm.toneKey)
+            val voice = if (alarm.assistantVoice.isNotBlank()) {
+                AssistantVoice.fromKey(alarm.assistantVoice)
+            } else {
+                defaultAssistantVoice
+            }
+            if (alarm.speakGreeting || tone == AlarmTone.SUARA_AI) {
                 val persona = VoicePersona.fromKey(alarm.voiceStyle)
                 PillBadge(
-                    label = persona.displayName,
+                    label = "${voice.displayName} · ${persona.displayName}",
                     icon = Icons.Outlined.GraphicEq,
-                    tint = personaAccent(persona)
+                    tint = assistantAccent(voice)
                 )
             }
             val challenge = WakeChallenge.fromKey(alarm.challengeType)
@@ -332,13 +352,13 @@ private fun AlarmItemCard(
                 )
             }
             PillBadge(
-                label = AlarmTone.fromKey(alarm.toneKey).displayName,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                containerColor = ElevatedDusk
+                label = tone.displayName,
+                tint = if (tone == AlarmTone.SUARA_AI) DawnAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                containerColor = if (tone == AlarmTone.SUARA_AI) DawnAmber.copy(alpha = 0.16f) else ElevatedDusk
             )
         }
 
-        if (alarm.speakGreeting && alarm.greetingText.isNotBlank()) {
+        if ((alarm.speakGreeting || AlarmTone.fromKey(alarm.toneKey) == AlarmTone.SUARA_AI) && alarm.greetingText.isNotBlank()) {
             Spacer(modifier = Modifier.height(10.dp))
             Text(
                 text = "\"${alarm.greetingText}\"",
@@ -399,12 +419,13 @@ private fun AlarmItemCard(
 @Composable
 private fun AlarmEditorSheet(
     initial: AlarmRecord?,
+    defaultAssistantVoice: AssistantVoice,
     isGeneratingGreeting: Boolean,
     onDismiss: () -> Unit,
     onSave: (AlarmRecord) -> Unit,
     onPreviewTone: (AlarmTone) -> Unit,
-    onSpeakSample: (String, VoicePersona) -> Unit,
-    onGenerateGreeting: (VoicePersona, String, Int, Int, (String) -> Unit) -> Unit
+    onSpeakSample: (String, VoicePersona, AssistantVoice) -> Unit,
+    onGenerateGreeting: (VoicePersona, AssistantVoice, String, Int, Int, (String) -> Unit) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val timePickerState = rememberTimePickerState(
@@ -418,6 +439,10 @@ private fun AlarmEditorSheet(
     var speakGreeting by remember(initial) { mutableStateOf(initial?.speakGreeting ?: true) }
     var selectedPersona by remember(initial) {
         mutableStateOf(VoicePersona.fromKey(initial?.voiceStyle))
+    }
+    var selectedAssistant by remember(initial, defaultAssistantVoice) {
+        val raw = initial?.assistantVoice.orEmpty()
+        mutableStateOf(if (raw.isNotBlank()) AssistantVoice.fromKey(raw) else defaultAssistantVoice)
     }
     var presetIndex by remember(initial) { mutableStateOf(0) }
     var greetingText by remember(initial) {
@@ -438,6 +463,7 @@ private fun AlarmEditorSheet(
     var fadeInEnabled by remember(initial) {
         mutableStateOf(initial?.fadeInEnabled ?: true)
     }
+    val isVoiceOnlyRingtone = selectedTone == AlarmTone.SUARA_AI
 
     val dayChoices = listOf(
         1 to "Sen",
@@ -544,15 +570,23 @@ private fun AlarmEditorSheet(
                             .height(48.dp)
                             .clickable {
                                 selectedTone = tone
-                                onPreviewTone(tone)
+                                if (tone == AlarmTone.SUARA_AI) {
+                                    speakGreeting = true
+                                    onPreviewTone(tone)
+                                    val preview = greetingText.ifBlank { selectedAssistant.sampleText }
+                                    onSpeakSample(preview, selectedPersona, selectedAssistant)
+                                } else {
+                                    onPreviewTone(tone)
+                                }
                             }
+                            .testTag("alarm_tone_${tone.key}")
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.VolumeUp,
+                                imageVector = if (tone == AlarmTone.SUARA_AI) Icons.Outlined.GraphicEq else Icons.Rounded.VolumeUp,
                                 contentDescription = null,
                                 tint = if (selected) WarmGold else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp)
@@ -568,7 +602,10 @@ private fun AlarmEditorSheet(
                 }
             }
 
-            DuskGlassCard(containerColor = ElevatedDusk.copy(alpha = 0.65f)) {
+            DuskGlassCard(
+                containerColor = ElevatedDusk.copy(alpha = 0.65f),
+                borderColor = if (isVoiceOnlyRingtone) DawnAmber.copy(alpha = 0.55f) else HairlineDusk.copy(alpha = 0.45f)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -576,26 +613,88 @@ private fun AlarmEditorSheet(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Sapaan Suara Indonesia",
+                            text = if (isVoiceOnlyRingtone) {
+                                "Nada Dering Suara AI (Ketik Teks)"
+                            } else {
+                                "Sapaan Suara Indonesia"
+                            },
                             style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = if (isVoiceOnlyRingtone) WarmGold else MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Dibacakan otomatis saat alarm berbunyi",
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = if (isVoiceOnlyRingtone) {
+                                "Teks di bawah dibacakan AI tanpa nada bawaan & disimpan offline"
+                            } else {
+                                "Dibacakan otomatis saat alarm berbunyi"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Switch(
-                        checked = speakGreeting,
-                        onCheckedChange = { speakGreeting = it },
+                        checked = speakGreeting || isVoiceOnlyRingtone,
+                        onCheckedChange = { checked ->
+                            if (!isVoiceOnlyRingtone) speakGreeting = checked
+                        },
+                        enabled = !isVoiceOnlyRingtone,
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = InkMidnight,
                             checkedTrackColor = DawnAmber
                         )
                     )
                 }
-                if (speakGreeting) {
+                if (speakGreeting || isVoiceOnlyRingtone) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "Karakter Asisten AI Wanita",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AssistantVoice.entries.forEach { voice ->
+                            val selected = voice == selectedAssistant
+                            val accent = assistantAccent(voice)
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (selected) accent.copy(alpha = 0.22f) else NightIndigo.copy(alpha = 0.7f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) accent else HairlineDusk.copy(alpha = 0.55f)
+                                ),
+                                modifier = Modifier
+                                    .height(54.dp)
+                                    .clickable {
+                                        selectedAssistant = voice
+                                        val sample = greetingText.ifBlank { voice.sampleText }
+                                        onSpeakSample(sample, selectedPersona, voice)
+                                    }
+                                    .testTag("alarm_assistant_${voice.key}")
+                            ) {
+                                Column(
+                                    verticalArrangement = Arrangement.Center,
+                                    modifier = Modifier.padding(horizontal = 14.dp)
+                                ) {
+                                    Text(
+                                        text = voice.displayName,
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = if (selected) accent else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = voice.subtitle,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
                         text = "Gaya Bicara Alarm",
@@ -626,7 +725,7 @@ private fun AlarmEditorSheet(
                                         presetIndex = 0
                                         val nextLine = persona.presets.first()
                                         greetingText = nextLine
-                                        onSpeakSample(nextLine, persona)
+                                        onSpeakSample(nextLine, persona, selectedAssistant)
                                     }
                                     .testTag("alarm_persona_${persona.key}")
                             ) {
@@ -652,16 +751,30 @@ private fun AlarmEditorSheet(
                     Spacer(modifier = Modifier.height(12.dp))
                     OutlinedTextField(
                         value = greetingText,
-                        onValueChange = { if (it.length <= 400) greetingText = it },
-                        label = { Text("Teks Yang Diucapkan (${selectedPersona.displayName})") },
-                        minLines = 2,
-                        maxLines = 4,
+                        onValueChange = { if (it.length <= 500) greetingText = it },
+                        label = {
+                            Text(
+                                if (isVoiceOnlyRingtone) {
+                                    "Ketik Teks Nada Alarm (${selectedAssistant.displayName})"
+                                } else {
+                                    "Teks Yang Diucapkan (${selectedAssistant.displayName})"
+                                }
+                            )
+                        },
+                        placeholder = {
+                            Text("Contoh: Bangun ya, jangan lupa minum air putih dan rapat jam delapan.")
+                        },
+                        supportingText = {
+                            Text("${greetingText.length}/500 · Disimpan otomatis untuk diputar walau offline")
+                        },
+                        minLines = if (isVoiceOnlyRingtone) 3 else 2,
+                        maxLines = 5,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("alarm_greeting_input")
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -669,7 +782,7 @@ private fun AlarmEditorSheet(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedButton(
-                            onClick = { onSpeakSample(greetingText, selectedPersona) },
+                            onClick = { onSpeakSample(greetingText, selectedPersona, selectedAssistant) },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .height(48.dp)
@@ -684,7 +797,7 @@ private fun AlarmEditorSheet(
                                 presetIndex = (presetIndex + 1) % selectedPersona.presets.size
                                 val nextLine = selectedPersona.presets[presetIndex]
                                 greetingText = nextLine
-                                onSpeakSample(nextLine, selectedPersona)
+                                onSpeakSample(nextLine, selectedPersona, selectedAssistant)
                             },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
@@ -699,6 +812,7 @@ private fun AlarmEditorSheet(
                             onClick = {
                                 onGenerateGreeting(
                                     selectedPersona,
+                                    selectedAssistant,
                                     label.ifBlank { "Bangun Pagi" },
                                     timePickerState.hour,
                                     timePickerState.minute
@@ -709,7 +823,7 @@ private fun AlarmEditorSheet(
                             enabled = !isGeneratingGreeting,
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = personaAccent(selectedPersona),
+                                containerColor = assistantAccent(selectedAssistant),
                                 contentColor = InkMidnight
                             ),
                             modifier = Modifier
@@ -859,13 +973,14 @@ private fun AlarmEditorSheet(
                         minute = timePickerState.minute,
                         enabled = initial?.enabled ?: true,
                         repeatDays = repeatDays.sorted(),
-                        speakGreeting = speakGreeting,
+                        speakGreeting = speakGreeting || isVoiceOnlyRingtone,
                         greetingText = greetingText.trim(),
                         toneKey = selectedTone.key,
                         voiceStyle = selectedPersona.key,
                         challengeType = selectedChallenge.key,
                         maxSnoozeCount = maxSnoozeCount,
-                        fadeInEnabled = fadeInEnabled
+                        fadeInEnabled = fadeInEnabled,
+                        assistantVoice = selectedAssistant.key
                     )
                     onSave(record)
                 },

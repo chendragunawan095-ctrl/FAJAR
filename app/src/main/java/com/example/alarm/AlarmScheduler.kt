@@ -38,6 +38,7 @@ object AlarmConstants {
     const val EXTRA_ALARM_MAX_SNOOZE = "extra_alarm_max_snooze"
     const val EXTRA_ALARM_FADE_IN = "extra_alarm_fade_in"
     const val EXTRA_ALARM_SNOOZE_USED = "extra_alarm_snooze_used"
+    const val EXTRA_ALARM_ASSISTANT_VOICE = "extra_alarm_assistant_voice"
     const val EXTRA_BEDTIME_ALARM_LABEL = "extra_bedtime_alarm_label"
     const val EXTRA_BEDTIME_ALARM_TIME = "extra_bedtime_alarm_time"
     const val EXTRA_BEDTIME_TARGET_HOURS = "extra_bedtime_target_hours"
@@ -179,7 +180,8 @@ class AlarmScheduler(private val context: Context) {
         maxSnoozeCount: Int = 3,
         fadeInEnabled: Boolean = true,
         snoozeUsedCount: Int = 0,
-        snoozeMinutes: Int = AlarmConstants.snoozeMinutesForAttempt(snoozeUsedCount)
+        snoozeMinutes: Int = AlarmConstants.snoozeMinutesForAttempt(snoozeUsedCount),
+        assistantVoice: String = ""
     ) {
         val manager = alarmManager ?: return
         val triggerAt = System.currentTimeMillis() + snoozeMinutes * 60_000L
@@ -195,7 +197,8 @@ class AlarmScheduler(private val context: Context) {
             voiceStyle = voiceStyle,
             challengeType = challengeType,
             maxSnoozeCount = maxSnoozeCount,
-            fadeInEnabled = fadeInEnabled
+            fadeInEnabled = fadeInEnabled,
+            assistantVoice = assistantVoice
         )
         val pendingIntent = buildBroadcastPendingIntent(record, snoozeUsedCount + 1)
         try {
@@ -303,6 +306,7 @@ class AlarmScheduler(private val context: Context) {
             putExtra(AlarmConstants.EXTRA_ALARM_MAX_SNOOZE, alarm.maxSnoozeCount)
             putExtra(AlarmConstants.EXTRA_ALARM_FADE_IN, alarm.fadeInEnabled)
             putExtra(AlarmConstants.EXTRA_ALARM_SNOOZE_USED, snoozeUsedCount)
+            putExtra(AlarmConstants.EXTRA_ALARM_ASSISTANT_VOICE, alarm.assistantVoice)
         }
         return PendingIntent.getBroadcast(
             context,
@@ -324,11 +328,13 @@ class AlarmScheduler(private val context: Context) {
 
     fun playTonePreview(tone: AlarmTone) {
         stopTonePreview()
+        if (tone == AlarmTone.SUARA_AI) return
         try {
             val type = when (tone) {
                 AlarmTone.NADA_KLASIK -> RingtoneManager.TYPE_ALARM
                 AlarmTone.FAJAR_LEMBUT, AlarmTone.MELODI_SENJA -> RingtoneManager.TYPE_NOTIFICATION
                 AlarmTone.EMBUN_PAGI, AlarmTone.KICAU_ALAM -> RingtoneManager.TYPE_RINGTONE
+                AlarmTone.SUARA_AI -> return
             }
             val uri = RingtoneManager.getDefaultUri(type)
                 ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
@@ -357,6 +363,7 @@ class AlarmScheduler(private val context: Context) {
                 AlarmTone.KICAU_ALAM -> ToneGenerator.TONE_SUP_CONFIRM
                 AlarmTone.MELODI_SENJA -> ToneGenerator.TONE_PROP_NACK
                 AlarmTone.NADA_KLASIK -> ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD
+                AlarmTone.SUARA_AI -> return
             }
             val tg = ToneGenerator(AudioManager.STREAM_ALARM, 75)
             tg.startTone(toneType, 450)

@@ -10,7 +10,9 @@ import android.speech.tts.Voice
 import android.util.Base64
 import android.util.Log
 import com.example.BuildConfig
+import com.example.data.AssistantVoice
 import com.example.data.VoicePersona
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -19,19 +21,30 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
 
 private const val TAG = "IndonesianVoiceEngine"
 private const val GEMINI_TTS_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+private const val MAX_CACHED_CLIPS = 30
 private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
 enum class VoiceEngineStatus {
@@ -44,18 +57,22 @@ enum class VoiceEngineStatus {
 
 class IndonesianVoiceEngine(context: Context) : TextToSpeech.OnInitListener {
 
-    private var tts: TextToSpeech? = TextToSpeech(context.applicationContext, this)
+    private val appContext: Context = context.applicationContext
+    private val cacheDir: File = File(appContext.filesDir, "voice_cache").apply { mkdirs() }
+
+    private var tts: TextToSpeech? = TextToSpeech(appContext, this)
     private var pendingSpeech: Triple<String, Float, Float>? = null
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
         .writeTimeout(6, TimeUnit.SECONDS)
         .build()
 
     private val neuralPlaying = AtomicBoolean(false)
     private var neuralJob: Job? = null
+    private var prefetchJob: Job? = null
     @Volatile private var activeAudioTrack: AudioTrack? = null
 
     private val _status = MutableStateFlow(VoiceEngineStatus.INITIALIZING)
@@ -63,6 +80,9 @@ class IndonesianVoiceEngine(context: Context) : TextToSpeech.OnInitListener {
 
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
+
+    private val _isCaching = MutableStateFlow(false)
+    val isCaching: StateFlow<Boolean> = _isCaching.asStateFlow()
 
     private val hasApiKey: Boolean
         get() = BuildConfig.GEMINI_API_KEY.trim().isNotEmpty()
@@ -143,132 +163,269 @@ class IndonesianVoiceEngine(context: Context) : TextToSpeech.OnInitListener {
         }
     }
 
+    private fun buildCacheFile(text: String, persona: VoicePersona, assistantVoice: AssistantVoice): File {
+        val rawKey = "${assistantVoice.geminiVoiceName}|${assistantVoice.key}|${persona.key}|${text.trim()}"
+        val digest = MessageDigest.getInstance("SHA-256").digest(rawKey.toByteArray(Charsets.UTF_8))
+        val hex = digest.joinToString("") { "%02x".format(it) }.take(24)
+        return File(cacheDir, "v1_$hex.pcm")
+    }
+
+    private fun readCachedPcm(file: File): Pair<ByteArray, Int>? {
+        return try {
+            if (!file.exists() || file.length() <= 8L) return null
+            val all = file.readBytes()
+            val sampleRate = ByteBuffer.wrap(all, 0, 4).int
+            if (sampleRate !in 8000..48000) return null
+            val pcm = all.copyOfRange(4, all.size)
+            file.setLastModified(System.currentTimeMillis())
+            pcm to sampleRate
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed reading cached voice clip", e)
+            null
+        }
+    }
+
+    private fun writeCachedPcm(file: File, pcmBytes: ByteArray, sampleRate: Int) {
+        try {
+            val out = ByteArrayOutputStream(pcmBytes.size + 4)
+            out.write(ByteBuffer.allocate(4).putInt(sampleRate).array())
+            out.write(pcmBytes)
+            val tmp = File(file.parentFile, "${file.name}.tmp")
+            tmp.writeBytes(out.toByteArray())
+            tmp.renameTo(file)
+            pruneCacheIfNeeded()
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed writing cached voice clip", e)
+        }
+    }
+
+    private fun pruneCacheIfNeeded() {
+        val files = cacheDir.listFiles { f -> f.isFile && f.name.endsWith(".pcm") } ?: return
+        if (files.size <= MAX_CACHED_CLIPS) return
+        files.sortedBy { it.lastModified() }
+            .take(files.size - MAX_CACHED_CLIPS)
+            .forEach { runCatching { it.delete() } }
+    }
+
+    private fun buildSpeechPrompt(text: String, persona: VoicePersona, assistantVoice: AssistantVoice): String {
+        val moodNuance = when (persona) {
+            VoicePersona.LEMBUT -> "Nuansa lembut dan menenangkan."
+            VoicePersona.TEGAS -> "Nuansa bersemangat, jelas, dan membangunkan."
+            VoicePersona.LUCU -> "Nuansa ceria, santai, dan sedikit bercanda."
+            VoicePersona.ABSURD -> "Nuansa ekspresif, spontan, dan kocak."
+        }
+        return "${assistantVoice.stylePrompt} $moodNuance Jangan ucapkan instruksi ini, langsung baca kalimat berikut saja secara alami:\n\"$text\""
+    }
+
+    fun isClipCached(text: String, persona: VoicePersona, assistantVoice: AssistantVoice): Boolean {
+        val clean = text.trim()
+        if (clean.isEmpty()) return false
+        val file = buildCacheFile(clean, persona, assistantVoice)
+        return file.exists() && file.length() > 8L
+    }
+
+    /**
+     * Pre-generates and stores the natural female AI voice clip on disk so custom typed alarm
+     * ringtones play immediately when the alarm rings, even without internet access.
+     */
+    fun prefetch(
+        text: String,
+        persona: VoicePersona = VoicePersona.LEMBUT,
+        assistantVoice: AssistantVoice = AssistantVoice.NARA,
+        onComplete: ((Boolean) -> Unit)? = null
+    ) {
+        val clean = text.trim()
+        if (clean.isEmpty()) {
+            onComplete?.invoke(false)
+            return
+        }
+        val apiKey = BuildConfig.GEMINI_API_KEY.trim()
+        if (apiKey.isEmpty()) {
+            onComplete?.invoke(false)
+            return
+        }
+        val cacheFile = buildCacheFile(clean, persona, assistantVoice)
+        if (cacheFile.exists() && cacheFile.length() > 8L) {
+            onComplete?.invoke(true)
+            return
+        }
+
+        prefetchJob?.cancel()
+        _isCaching.value = true
+        prefetchJob = scope.launch {
+            var success = false
+            try {
+                val prompt = buildSpeechPrompt(clean, persona, assistantVoice)
+                val result = requestNeuralPcmAudio(apiKey, assistantVoice.geminiVoiceName, prompt)
+                if (result != null && result.first.isNotEmpty()) {
+                    writeCachedPcm(cacheFile, result.first, result.second)
+                    success = true
+                }
+            } catch (_: CancellationException) {
+                return@launch
+            } catch (e: Exception) {
+                Log.w(TAG, "Prefetch neural voice failed", e)
+            } finally {
+                _isCaching.value = false
+                onComplete?.invoke(success)
+            }
+        }
+    }
+
     /**
      * Speaks with natural human-like neural female voice via Gemini TTS when API key is configured
-     * and device is online, automatically falling back to the best local Indonesian female TTS voice.
+     * and device is online (playing instantly from disk cache when available), automatically falling
+     * back to the best local Indonesian female TTS voice.
      */
     fun speak(
         text: String,
         rate: Float = 0.95f,
         pitch: Float = 1.0f,
-        persona: VoicePersona = VoicePersona.LEMBUT
+        persona: VoicePersona = VoicePersona.LEMBUT,
+        assistantVoice: AssistantVoice = AssistantVoice.NARA,
+        fadeInEnabled: Boolean = false
     ) {
         val clean = text.trim()
         if (clean.isEmpty()) return
         stop()
 
-        val apiKey = BuildConfig.GEMINI_API_KEY.trim()
-        if (apiKey.isEmpty()) {
-            speakWithLocalTts(clean, rate, pitch)
+        val localRate = (rate * assistantVoice.localRateFactor).coerceIn(0.6f, 1.55f)
+        val localPitch = (pitch * assistantVoice.localPitchFactor).coerceIn(0.7f, 1.45f)
+
+        val cacheFile = buildCacheFile(clean, persona, assistantVoice)
+        val cached = readCachedPcm(cacheFile)
+        if (cached != null) {
+            neuralPlaying.set(true)
+            _isSpeaking.value = true
+            neuralJob = scope.launch {
+                playPcmAudio(cached.first, cached.second, fadeInEnabled)
+            }
             return
         }
 
-        val voiceName = when (persona) {
-            VoicePersona.LEMBUT -> "Aoede" // Warm, soft, natural female voice
-            VoicePersona.TEGAS -> "Kore"   // Clear, firm, composed female voice
-            VoicePersona.LUCU -> "Leda"    // Bright, cheerful, lively female voice
-            VoicePersona.ABSURD -> "Leda"
-        }
-        val styleCue = when (persona) {
-            VoicePersona.LEMBUT -> "Ucapkan seperti wanita Indonesia asli yang hangat, lembut, tenang, dengan jeda napas alami dan bukan suara robot:"
-            VoicePersona.TEGAS -> "Ucapkan seperti wanita Indonesia asli yang tegas, akrab, jelas, bersemangat membangunkan, dengan intonasi manusia nyata:"
-            VoicePersona.LUCU -> "Ucapkan seperti wanita Indonesia asli yang ceria, santai, hangat, agak jahil dan terdengar natural seperti teman dekat:"
-            VoicePersona.ABSURD -> "Ucapkan seperti wanita Indonesia asli yang ekspresif, spontan, kocak dan sangat natural seperti sedang bercanda:"
+        val apiKey = BuildConfig.GEMINI_API_KEY.trim()
+        if (apiKey.isEmpty()) {
+            speakWithLocalTts(clean, localRate, localPitch)
+            return
         }
 
+        val prompt = buildSpeechPrompt(clean, persona, assistantVoice)
         neuralPlaying.set(true)
         _isSpeaking.value = true
         neuralJob = scope.launch {
             val pcmResult = requestNeuralPcmAudio(
                 apiKey = apiKey,
-                voiceName = voiceName,
-                prompt = "$styleCue\n\"$clean\""
+                voiceName = assistantVoice.geminiVoiceName,
+                prompt = prompt
             )
             if (!neuralPlaying.get()) return@launch
             if (pcmResult != null && pcmResult.first.isNotEmpty()) {
-                playPcmAudio(pcmResult.first, pcmResult.second)
+                writeCachedPcm(cacheFile, pcmResult.first, pcmResult.second)
+                playPcmAudio(pcmResult.first, pcmResult.second, fadeInEnabled)
             } else {
                 neuralPlaying.set(false)
-                speakWithLocalTts(clean, rate, pitch)
+                speakWithLocalTts(clean, localRate, localPitch)
             }
         }
     }
 
-    private fun requestNeuralPcmAudio(
+    private suspend fun requestNeuralPcmAudio(
         apiKey: String,
         voiceName: String,
         prompt: String
     ): Pair<ByteArray, Int>? {
-        val models = listOf("gemini-2.5-flash-preview-tts")
-        for (model in models) {
-            try {
-                val payload = JSONObject()
+        val model = "gemini-2.5-flash-preview-tts"
+        val payload = JSONObject()
+            .put(
+                "contents",
+                JSONArray().put(
+                    JSONObject()
+                        .put("role", "user")
+                        .put("parts", JSONArray().put(JSONObject().put("text", prompt)))
+                )
+            )
+            .put(
+                "generationConfig",
+                JSONObject()
+                    .put("responseModalities", JSONArray().put("AUDIO"))
                     .put(
-                        "contents",
-                        JSONArray().put(
-                            JSONObject()
-                                .put("role", "user")
-                                .put("parts", JSONArray().put(JSONObject().put("text", prompt)))
+                        "speechConfig",
+                        JSONObject().put(
+                            "voiceConfig",
+                            JSONObject().put(
+                                "prebuiltVoiceConfig",
+                                JSONObject().put("voiceName", voiceName)
+                            )
                         )
                     )
-                    .put(
-                        "generationConfig",
-                        JSONObject()
-                            .put("responseModalities", JSONArray().put("AUDIO"))
-                            .put(
-                                "speechConfig",
-                                JSONObject().put(
-                                    "voiceConfig",
-                                    JSONObject().put(
-                                        "prebuiltVoiceConfig",
-                                        JSONObject().put("voiceName", voiceName)
-                                    )
-                                )
-                            )
-                    )
+            )
 
-                val request = Request.Builder()
-                    .url("$GEMINI_TTS_BASE_URL/$model:generateContent")
-                    .addHeader("x-goog-api-key", apiKey)
-                    .addHeader("Content-Type", "application/json")
-                    .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
-                    .build()
+        val request = Request.Builder()
+            .url("$GEMINI_TTS_BASE_URL/$model:generateContent")
+            .addHeader("x-goog-api-key", apiKey)
+            .addHeader("Content-Type", "application/json")
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
 
-                httpClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        Log.w(TAG, "Neural TTS $model failed HTTP ${response.code}")
-                        return@use
-                    }
-                    val body = response.body?.string().orEmpty()
-                    val parts = JSONObject(body)
-                        .optJSONArray("candidates")
-                        ?.optJSONObject(0)
-                        ?.optJSONObject("content")
-                        ?.optJSONArray("parts")
-                        ?: return@use
+        val body = executeCancellableString(request) ?: return null
+        return try {
+            val parts = JSONObject(body)
+                .optJSONArray("candidates")
+                ?.optJSONObject(0)
+                ?.optJSONObject("content")
+                ?.optJSONArray("parts")
+                ?: return null
 
-                    for (i in 0 until parts.length()) {
-                        val inlineData = parts.optJSONObject(i)?.optJSONObject("inlineData") ?: continue
-                        val b64 = inlineData.optString("data", "")
-                        if (b64.isBlank()) continue
-                        val mime = inlineData.optString("mimeType", "audio/L16;rate=24000")
-                        val sampleRate = Regex("rate=(\\d+)").find(mime)
-                            ?.groupValues?.getOrNull(1)?.toIntOrNull()
-                            ?: 24000
-                        val bytes = Base64.decode(b64, Base64.DEFAULT)
-                        if (bytes.isNotEmpty()) {
-                            return bytes to sampleRate
-                        }
-                    }
+            for (i in 0 until parts.length()) {
+                val inlineData = parts.optJSONObject(i)?.optJSONObject("inlineData") ?: continue
+                val b64 = inlineData.optString("data", "")
+                if (b64.isBlank()) continue
+                val mime = inlineData.optString("mimeType", "audio/L16;rate=24000")
+                val sampleRate = Regex("rate=(\\d+)").find(mime)
+                    ?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    ?: 24000
+                val bytes = Base64.decode(b64, Base64.DEFAULT)
+                if (bytes.isNotEmpty()) {
+                    return bytes to sampleRate
                 }
-            } catch (e: Exception) {
-                Log.w(TAG, "Neural TTS $model error", e)
             }
+            null
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed parsing neural TTS response", e)
+            null
         }
-        return null
     }
 
-    private fun playPcmAudio(pcmBytes: ByteArray, sampleRate: Int) {
+    private suspend fun executeCancellableString(request: Request): String? =
+        suspendCancellableCoroutine { cont ->
+            val call = httpClient.newCall(request)
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    Log.w(TAG, "Neural TTS network error: ${e.message}")
+                    if (cont.isActive) cont.resume(null)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    response.use { res ->
+                        if (!res.isSuccessful) {
+                            Log.w(TAG, "Neural TTS failed HTTP ${res.code}")
+                            if (cont.isActive) cont.resume(null)
+                            return
+                        }
+                        val text = try {
+                            res.body?.string()
+                        } catch (e: IOException) {
+                            Log.w(TAG, "Neural TTS body read error: ${e.message}")
+                            null
+                        }
+                        if (cont.isActive) cont.resume(text)
+                    }
+                }
+            })
+        }
+
+    private fun playPcmAudio(pcmBytes: ByteArray, sampleRate: Int, fadeInEnabled: Boolean) {
         val minBuf = AudioTrack.getMinBufferSize(
             sampleRate,
             AudioFormat.CHANNEL_OUT_MONO,
@@ -301,13 +458,24 @@ class IndonesianVoiceEngine(context: Context) : TextToSpeech.OnInitListener {
 
         activeAudioTrack = track
         try {
+            if (fadeInEnabled) {
+                runCatching { track.setVolume(0.35f) }
+            }
             track.play()
             var offset = 0
             val chunkSize = 4096
+            val rampBytes = (sampleRate * 2 * 3).coerceAtMost(pcmBytes.size).coerceAtLeast(1)
             while (offset < pcmBytes.size && neuralPlaying.get()) {
+                if (fadeInEnabled && offset < rampBytes) {
+                    val vol = (0.35f + 0.65f * offset / rampBytes).coerceIn(0.35f, 1.0f)
+                    runCatching { track.setVolume(vol) }
+                }
                 val len = minOf(chunkSize, pcmBytes.size - offset)
                 track.write(pcmBytes, offset, len)
                 offset += len
+            }
+            if (fadeInEnabled) {
+                runCatching { track.setVolume(1.0f) }
             }
         } catch (e: Exception) {
             Log.w(TAG, "Error playing neural audio", e)
@@ -351,6 +519,8 @@ class IndonesianVoiceEngine(context: Context) : TextToSpeech.OnInitListener {
     }
 
     fun shutdown() {
+        prefetchJob?.cancel()
+        prefetchJob = null
         stop()
         try {
             tts?.shutdown()

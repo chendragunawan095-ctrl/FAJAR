@@ -12,11 +12,89 @@ enum class AlarmTone(val key: String, val displayName: String, val subtitle: Str
     EMBUN_PAGI("embun_pagi", "Embun Pagi", "Nada kristal menenangkan"),
     KICAU_ALAM("kicau_alam", "Kicau Alam", "Harmoni pagi bernuansa alam"),
     MELODI_SENJA("melodi_senja", "Melodi Senja", "Alunan piano perlahan"),
-    NADA_KLASIK("nada_klasik", "Nada Klasik", "Alarm tegas namun halus");
+    NADA_KLASIK("nada_klasik", "Nada Klasik", "Alarm tegas namun halus"),
+    SUARA_AI("suara_ai", "Suara AI (Ketik)", "Ketik teks, dibaca AI sebagai nada alarm");
 
     companion object {
         fun fromKey(key: String?): AlarmTone =
             entries.firstOrNull { it.key == key } ?: FAJAR_LEMBUT
+    }
+}
+
+enum class AssistantVoice(
+    val key: String,
+    val displayName: String,
+    val subtitle: String,
+    val geminiVoiceName: String,
+    val stylePrompt: String,
+    val sampleText: String,
+    val localRateFactor: Float,
+    val localPitchFactor: Float
+) {
+    NARA(
+        key = "nara",
+        displayName = "Nara",
+        subtitle = "Hangat & lembut",
+        geminiVoiceName = "Aoede",
+        stylePrompt = "Bacakan persis dengan suara wanita Indonesia yang sangat hangat, lembut, santai, alami seperti kakak atau sahabat yang perhatian, lengkap dengan jeda napas halus.",
+        sampleText = "Halo, selamat pagi. Yuk bangun pelan-pelan ya, aku temani mulai harimu hari ini.",
+        localRateFactor = 0.94f,
+        localPitchFactor = 1.02f
+    ),
+    KIRANA(
+        key = "kirana",
+        displayName = "Kirana",
+        subtitle = "Ceria & akrab",
+        geminiVoiceName = "Leda",
+        stylePrompt = "Bacakan persis dengan suara wanita muda Indonesia yang ceria, ramah, ekspresif, ringan, tidak kaku seperti sahabat dekat yang lagi menyapa sambil tersenyum.",
+        sampleText = "Pagi! Ayo bangun dong, jangan kalah semangat sama matahari yang udah naik nih!",
+        localRateFactor = 1.02f,
+        localPitchFactor = 1.08f
+    ),
+    SINTA(
+        key = "sinta",
+        displayName = "Sinta",
+        subtitle = "Jernih & tegas",
+        geminiVoiceName = "Kore",
+        stylePrompt = "Bacakan persis dengan suara wanita Indonesia yang jernih, tegas namun tetap ramah, mantap, artikulasi jelas seperti asisten pribadi yang profesional dan tidak terdengar seperti robot.",
+        sampleText = "Selamat pagi. Waktunya bangun dan memulai aktivitas sekarang agar semua rencana berjalan tepat waktu.",
+        localRateFactor = 1.0f,
+        localPitchFactor = 0.97f
+    ),
+    TARI(
+        key = "tari",
+        displayName = "Tari",
+        subtitle = "Santai & alami",
+        geminiVoiceName = "Zephyr",
+        stylePrompt = "Bacakan persis dengan suara wanita Indonesia yang santai, mengalir, modern seperti pembawa podcast favorit, nada bicara sangat luwes dan natural tanpa gaya membaca teks kaku.",
+        sampleText = "Hai, udah waktunya bangun nih. Tarik napas dulu sebentar, minum air putih, baru lanjut gerak ya.",
+        localRateFactor = 0.98f,
+        localPitchFactor = 1.05f
+    ),
+    LARAS(
+        key = "laras",
+        displayName = "Laras",
+        subtitle = "Anggun & halus",
+        geminiVoiceName = "Despina",
+        stylePrompt = "Bacakan persis dengan suara wanita Indonesia yang halus, anggun, jernih, tenang seperti penyiar radio pagi yang nyaman didengar dan penuh kehangatan manusia asli.",
+        sampleText = "Selamat pagi, semoga istirahatmu semalam nyenyak. Saatnya melangkah ke hari baru dengan tenang.",
+        localRateFactor = 0.92f,
+        localPitchFactor = 1.0f
+    ),
+    NADIA(
+        key = "nadia",
+        displayName = "Nadia",
+        subtitle = "Kalem & empatik",
+        geminiVoiceName = "Callirrhoe",
+        stylePrompt = "Bacakan persis dengan suara wanita Indonesia yang dewasa, kalem, penuh empati, lembut dan menenangkan tanpa intonasi datar.",
+        sampleText = "Pelan-pelan saja ya bangunnya. Tidak perlu buru-buru, pastikan dirimu siap dan nyaman dulu.",
+        localRateFactor = 0.90f,
+        localPitchFactor = 0.95f
+    );
+
+    companion object {
+        fun fromKey(key: String?): AssistantVoice =
+            entries.firstOrNull { it.key == key } ?: NARA
     }
 }
 
@@ -142,6 +220,7 @@ data class AlarmRecord(
     val challengeType: String = WakeChallenge.NONE.key,
     val maxSnoozeCount: Int = 3,
     val fadeInEnabled: Boolean = true,
+    val assistantVoice: String = "",
     val createdAtMillis: Long = System.currentTimeMillis(),
     val updatedAtMillis: Long = System.currentTimeMillis()
 ) {
@@ -206,6 +285,7 @@ data class UserPreferences(
     val weatherCity: String = "Jakarta",
     val morningRoutine: String = "",
     val backupWebhookUrl: String = "",
+    val assistantVoice: String = AssistantVoice.NARA.key,
     val updatedAtMillis: Long = System.currentTimeMillis()
 )
 
@@ -252,7 +332,8 @@ data class ActiveRingingAlarm(
     val challengeType: String = WakeChallenge.NONE.key,
     val maxSnoozeCount: Int = 3,
     val fadeInEnabled: Boolean = true,
-    val snoozeUsedCount: Int = 0
+    val snoozeUsedCount: Int = 0,
+    val assistantVoice: String = AssistantVoice.NARA.key
 )
 
 enum class MusicMoodPreset(val label: String, val description: String) {

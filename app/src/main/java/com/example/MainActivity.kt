@@ -129,7 +129,8 @@ class MainActivity : ComponentActivity() {
             challengeType = intent.getStringExtra(AlarmConstants.EXTRA_ALARM_CHALLENGE) ?: "none",
             maxSnoozeCount = intent.getIntExtra(AlarmConstants.EXTRA_ALARM_MAX_SNOOZE, 3),
             fadeInEnabled = intent.getBooleanExtra(AlarmConstants.EXTRA_ALARM_FADE_IN, true),
-            snoozeUsedCount = intent.getIntExtra(AlarmConstants.EXTRA_ALARM_SNOOZE_USED, 0)
+            snoozeUsedCount = intent.getIntExtra(AlarmConstants.EXTRA_ALARM_SNOOZE_USED, 0),
+            assistantVoice = intent.getStringExtra(AlarmConstants.EXTRA_ALARM_ASSISTANT_VOICE).orEmpty()
         )
     }
 }
@@ -242,6 +243,7 @@ private fun FajarMainShell(
     val sleepInsightState by viewModel.sleepInsightState.collectAsStateWithLifecycle()
     val selectedMood by viewModel.selectedMood.collectAsStateWithLifecycle()
     val selectedPersona by viewModel.selectedPersona.collectAsStateWithLifecycle()
+    val selectedAssistantVoice by viewModel.selectedAssistantVoice.collectAsStateWithLifecycle()
     val isGeneratingGreeting by viewModel.isGeneratingGreeting.collectAsStateWithLifecycle()
     val activeRinging by viewModel.activeRingingAlarm.collectAsStateWithLifecycle()
     val voiceStatus by viewModel.voiceStatus.collectAsStateWithLifecycle()
@@ -372,6 +374,7 @@ private fun FajarMainShell(
                                         sleepInsightState = sleepInsightState,
                                         selectedMood = selectedMood,
                                         selectedPersona = selectedPersona,
+                                        selectedAssistantVoice = selectedAssistantVoice,
                                         isGeneratingGreeting = isGeneratingGreeting,
                                         isSpeaking = isSpeaking,
                                         onNavigate = { currentTab = it },
@@ -436,6 +439,7 @@ private fun FajarMainShell(
                             sleepInsightState = sleepInsightState,
                             selectedMood = selectedMood,
                             selectedPersona = selectedPersona,
+                            selectedAssistantVoice = selectedAssistantVoice,
                             isGeneratingGreeting = isGeneratingGreeting,
                             isSpeaking = isSpeaking,
                             onNavigate = { currentTab = it },
@@ -454,6 +458,7 @@ private fun FajarMainShell(
         activeRinging?.let { ringing ->
             AlarmRingingOverlay(
                 alarm = ringing,
+                isSpeaking = isSpeaking,
                 onSnooze = { viewModel.snoozeActiveAlarm() },
                 onDismiss = { viewModel.dismissActiveAlarm() },
                 onReplayGreeting = { viewModel.replayActiveGreeting() }
@@ -490,7 +495,7 @@ private fun FajarMainShell(
                 backupBusy = backupBusy,
                 backupStatusMessage = backupStatusMessage,
                 onDismiss = { showSettings = false },
-                onSave = { rate, pitch, targetMin, name, updateSource, bedtimeReminder, weatherCity, morningRoutine, webhookUrl ->
+                onSave = { rate, pitch, targetMin, name, updateSource, bedtimeReminder, weatherCity, morningRoutine, webhookUrl, assistantVoice ->
                     viewModel.updatePreferences(
                         speechRate = rate,
                         speechPitch = pitch,
@@ -500,11 +505,18 @@ private fun FajarMainShell(
                         bedtimeReminderEnabled = bedtimeReminder,
                         weatherCity = weatherCity,
                         morningRoutine = morningRoutine,
-                        backupWebhookUrl = webhookUrl
+                        backupWebhookUrl = webhookUrl,
+                        assistantVoice = assistantVoice
                     )
                 },
-                onTestVoice = { text, rate, pitch ->
-                    voiceEngine.speak(text, rate.toFloat(), pitch.toFloat())
+                onTestVoice = { text, rate, pitch, voice ->
+                    voiceEngine.speak(
+                        text = text,
+                        rate = rate.toFloat(),
+                        pitch = pitch.toFloat(),
+                        persona = selectedPersona,
+                        assistantVoice = voice
+                    )
                 },
                 onRequestNotificationPermission = {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -553,6 +565,7 @@ private fun FajarTabContent(
     sleepInsightState: com.example.data.UiState<com.example.data.SleepInsight>,
     selectedMood: com.example.data.MusicMoodPreset,
     selectedPersona: com.example.data.VoicePersona,
+    selectedAssistantVoice: com.example.data.AssistantVoice,
     isGeneratingGreeting: Boolean,
     isSpeaking: Boolean,
     onNavigate: (FajarTab) -> Unit,
@@ -572,15 +585,17 @@ private fun FajarTabContent(
             briefingState = briefingState,
             weatherState = weatherState,
             selectedPersona = selectedPersona,
+            selectedAssistantVoice = selectedAssistantVoice,
             isSpeaking = isSpeaking,
             postNotificationsGranted = postNotificationsGranted,
             listenerAccessGranted = listenerAccessGranted,
             findNextAlarm = { viewModel.findNextEnabledAlarm(it) },
             getCountdown = { viewModel.getNextAlarmCountdown(it) },
             onSelectPersona = { viewModel.selectVoicePersona(it) },
+            onSelectAssistantVoice = { viewModel.selectAssistantVoice(it, previewSample = true) },
             onGenerateBriefing = { viewModel.generateMorningBriefing(it) },
             onRefreshWeather = onRefreshWeather,
-            onSpeakText = { viewModel.speakWithPersona(it, selectedPersona) },
+            onSpeakText = { viewModel.speakWithPersona(it, selectedPersona, selectedAssistantVoice) },
             onStopSpeaking = { viewModel.stopSpeaking() },
             onNavigate = onNavigate,
             onOpenSettings = onOpenSettings,
@@ -591,6 +606,7 @@ private fun FajarTabContent(
 
         FajarTab.ALARM -> AlarmScreen(
             alarmsState = alarmsState,
+            defaultAssistantVoice = selectedAssistantVoice,
             isGeneratingGreeting = isGeneratingGreeting,
             getCountdown = { viewModel.getNextAlarmCountdown(it) },
             onSaveAlarm = { viewModel.saveAlarm(it) },
@@ -599,9 +615,9 @@ private fun FajarTabContent(
             onTestAlarm = { viewModel.testAlarm(it) },
             onPreviewTone = { viewModel.previewTone(it) },
             onStopTonePreview = { viewModel.stopTonePreview() },
-            onSpeakSample = { text, persona -> viewModel.speakWithPersona(text, persona) },
-            onGenerateGreeting = { persona, label, hour, minute, onDone ->
-                viewModel.generateAlarmGreetingText(persona, label, hour, minute, onDone)
+            onSpeakSample = { text, persona, voice -> viewModel.speakWithPersona(text, persona, voice) },
+            onGenerateGreeting = { persona, voice, label, hour, minute, onDone ->
+                viewModel.generateAlarmGreetingText(persona, label, hour, minute, voice, onDone)
             },
             contentPadding = contentPadding
         )
