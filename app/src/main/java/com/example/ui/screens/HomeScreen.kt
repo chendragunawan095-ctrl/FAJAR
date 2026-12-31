@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.WbCloudy
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -43,6 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,6 +69,7 @@ import com.example.data.SleepSession
 import com.example.data.UiState
 import com.example.data.UserPreferences
 import com.example.data.VoicePersona
+import com.example.data.WeatherSummary
 import com.example.ui.components.DuskGlassCard
 import com.example.ui.components.FajarAsyncArtwork
 import com.example.ui.components.PillBadge
@@ -93,6 +96,7 @@ fun HomeScreen(
     savedMusicState: UiState<List<SavedMusicTrack>>,
     preferences: UserPreferences,
     briefingState: UiState<MorningBriefing>,
+    weatherState: UiState<WeatherSummary>,
     selectedPersona: VoicePersona,
     isSpeaking: Boolean,
     postNotificationsGranted: Boolean,
@@ -101,6 +105,7 @@ fun HomeScreen(
     getCountdown: (AlarmRecord) -> String,
     onSelectPersona: (VoicePersona) -> Unit,
     onGenerateBriefing: (Boolean) -> Unit,
+    onRefreshWeather: () -> Unit,
     onSpeakText: (String) -> Unit,
     onStopSpeaking: () -> Unit,
     onNavigate: (FajarTab) -> Unit,
@@ -211,16 +216,42 @@ fun HomeScreen(
                     Column(
                         modifier = Modifier.align(Alignment.BottomStart)
                     ) {
-                        PillBadge(
-                            label = if (nextAlarm != null) {
-                                "Alarm · ${nextAlarm.formattedTime()}"
-                            } else {
-                                "Belum ada alarm aktif"
-                            },
-                            icon = Icons.Outlined.Alarm,
-                            tint = WarmGold,
-                            containerColor = MidnightObsidian.copy(alpha = 0.55f)
-                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.horizontalScroll(rememberScrollState())
+                        ) {
+                            PillBadge(
+                                label = if (nextAlarm != null) {
+                                    "Alarm · ${nextAlarm.formattedTime()}"
+                                } else {
+                                    "Belum ada alarm aktif"
+                                },
+                                icon = Icons.Outlined.Alarm,
+                                tint = WarmGold,
+                                containerColor = MidnightObsidian.copy(alpha = 0.55f)
+                            )
+                            val weatherLabel = when (weatherState) {
+                                is UiState.Success -> weatherState.data.shortLabel()
+                                is UiState.Loading -> "Memuat cuaca..."
+                                is UiState.Error -> "${preferences.weatherCity.ifBlank { "Jakarta" }} · Muat ulang"
+                                is UiState.Idle -> preferences.weatherCity.ifBlank { "Jakarta" }
+                            }
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clickable { onRefreshWeather() }
+                                    .testTag("home_weather_chip")
+                            ) {
+                                PillBadge(
+                                    label = weatherLabel,
+                                    icon = Icons.Rounded.WbCloudy,
+                                    tint = SerenityBlue,
+                                    containerColor = MidnightObsidian.copy(alpha = 0.55f)
+                                )
+                            }
+                        }
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = timeText,

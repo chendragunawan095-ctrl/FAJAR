@@ -35,8 +35,12 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -75,6 +79,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.alarm.AmbientSoundState
+import com.example.data.AmbientSound
 import com.example.data.SleepInsight
 import com.example.data.SleepMood
 import com.example.data.SleepSession
@@ -105,6 +111,11 @@ fun SleepScreen(
     sleepState: UiState<List<SleepSession>>,
     preferences: UserPreferences,
     insightState: UiState<SleepInsight>,
+    ambientState: AmbientSoundState,
+    onSelectAmbientSound: (AmbientSound) -> Unit,
+    onSelectAmbientDuration: (Int) -> Unit,
+    onSetAmbientVolume: (Float) -> Unit,
+    onToggleAmbientPlayback: () -> Unit,
     onStartSleep: () -> Unit,
     onFinishSleep: (Int, SleepMood, String) -> Unit,
     onCancelSleep: () -> Unit,
@@ -327,6 +338,17 @@ fun SleepScreen(
                     )
                 }
             }
+        }
+
+        // Ambient Sleep Sounds & Timer Card
+        item {
+            AmbientSoundCard(
+                state = ambientState,
+                onSelectSound = onSelectAmbientSound,
+                onSelectDuration = onSelectAmbientDuration,
+                onVolumeChange = onSetAmbientVolume,
+                onTogglePlay = onToggleAmbientPlayback
+            )
         }
 
         // 7-Day Sleep Duration Chart
@@ -784,3 +806,149 @@ private fun SleepLogSheet(
         }
     }
 }
+
+@Composable
+private fun AmbientSoundCard(
+    state: AmbientSoundState,
+    onSelectSound: (AmbientSound) -> Unit,
+    onSelectDuration: (Int) -> Unit,
+    onVolumeChange: (Float) -> Unit,
+    onTogglePlay: () -> Unit
+) {
+    val timerPresets = listOf(15, 30, 45, 60)
+    val minsLeft = state.remainingSeconds / 60
+    val secsLeft = state.remainingSeconds % 60
+
+    DuskGlassCard(
+        borderColor = if (state.isPlaying) CalmSage.copy(alpha = 0.5f) else MistyLavender.copy(alpha = 0.35f)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Suara Pengantar Tidur",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = state.sound.subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (state.isPlaying) {
+                    PillBadge(
+                        label = "%02d:%02d".format(minsLeft, secsLeft),
+                        tint = CalmSage
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AmbientSound.entries.forEach { sound ->
+                    val selected = sound == state.sound
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (selected) MistyLavender.copy(alpha = 0.24f) else ElevatedDusk,
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) MistyLavender else HairlineDusk.copy(alpha = 0.5f)
+                        ),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .clickable { onSelectSound(sound) }
+                            .testTag("ambient_sound_${sound.key}")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 14.dp)
+                        ) {
+                            Text(
+                                text = sound.displayName,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (selected) MistyLavender else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                timerPresets.forEach { mins ->
+                    val selected = mins == state.selectedMinutes
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (selected) SerenityBlue else ElevatedDusk,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clickable { onSelectDuration(mins) }
+                            .testTag("ambient_timer_$mins")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "${mins}m",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = if (selected) MidnightObsidian else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+
+            Column {
+                Text(
+                    text = "Volume Suara: ${(state.volume * 100).toInt()}%",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Slider(
+                    value = state.volume,
+                    onValueChange = onVolumeChange,
+                    valueRange = 0.05f..1.0f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = MistyLavender,
+                        activeTrackColor = MistyLavender
+                    )
+                )
+            }
+
+            Button(
+                onClick = onTogglePlay,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (state.isPlaying) AlertRose else SerenityBlue,
+                    contentColor = if (state.isPlaying) MaterialTheme.colorScheme.onError else MidnightObsidian
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("ambient_play_toggle_button")
+            ) {
+                Icon(
+                    imageVector = if (state.isPlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (state.isPlaying) "Hentikan Suara" else "Putar (${state.selectedMinutes} menit)",
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+

@@ -22,6 +22,10 @@ class AlarmReceiver : BroadcastReceiver() {
             ?: "Selamat pagi, saatnya bangun dengan tenang."
         val toneKey = intent.getStringExtra(AlarmConstants.EXTRA_ALARM_TONE) ?: "fajar_lembut"
         val voiceStyle = intent.getStringExtra(AlarmConstants.EXTRA_ALARM_VOICE_STYLE) ?: "lembut"
+        val challengeType = intent.getStringExtra(AlarmConstants.EXTRA_ALARM_CHALLENGE) ?: "none"
+        val maxSnoozeCount = intent.getIntExtra(AlarmConstants.EXTRA_ALARM_MAX_SNOOZE, 3)
+        val fadeInEnabled = intent.getBooleanExtra(AlarmConstants.EXTRA_ALARM_FADE_IN, true)
+        val snoozeUsedCount = intent.getIntExtra(AlarmConstants.EXTRA_ALARM_SNOOZE_USED, 0)
 
         AlarmScheduler(context).ensureNotificationChannel()
 
@@ -35,6 +39,10 @@ class AlarmReceiver : BroadcastReceiver() {
             putExtra(AlarmConstants.EXTRA_ALARM_GREETING, greeting)
             putExtra(AlarmConstants.EXTRA_ALARM_TONE, toneKey)
             putExtra(AlarmConstants.EXTRA_ALARM_VOICE_STYLE, voiceStyle)
+            putExtra(AlarmConstants.EXTRA_ALARM_CHALLENGE, challengeType)
+            putExtra(AlarmConstants.EXTRA_ALARM_MAX_SNOOZE, maxSnoozeCount)
+            putExtra(AlarmConstants.EXTRA_ALARM_FADE_IN, fadeInEnabled)
+            putExtra(AlarmConstants.EXTRA_ALARM_SNOOZE_USED, snoozeUsedCount)
         }
 
         val fullScreenPendingIntent = PendingIntent.getActivity(

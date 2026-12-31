@@ -8,6 +8,11 @@
     <string name="error_ai_timeout">Waktu permintaan AI habis. Silakan coba kembali.</string>
     <string name="notification_channel_alarm">ALARM-IN</string>
     <string name="notification_channel_alarm_desc">Notifikasi alarm pintar dengan sapaan suara bahasa Indonesia</string>
+    <string name="notification_channel_bedtime">Pengingat Jam Tidur</string>
+    <string name="notification_channel_bedtime_desc">Pengingat lembut sebelum waktunya tidur sesuai target istirahat Anda</string>
+    <string name="widget_alarm_title">ALARM-IN</string>
+    <string name="widget_no_alarm">Ketuk untuk atur alarm</string>
+    <string name="widget_alarm_description">Menampilkan jadwal alarm aktif berikutnya dari ALARM-IN</string>
     <string name="settings_title">Pengaturan &amp; Suara</string>
     <string name="settings_local_storage_note">Data alarm, catatan tidur, dan lagu favorit disimpan lokal di perangkat ini tanpa perlu masuk akun.</string>
     <string name="update_section_title">Pembaruan Aplikasi</string>

@@ -19,14 +19,14 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 private const val TAG = "FajarAiRepo"
-private const val GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
-private const val PRIMARY_MODEL = "gemini-2.5-flash"
-private const val FALLBACK_MODEL = "gemini-2.5-flash-lite"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
+private const val GENERATE_CONTENT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+private const val PRIMARY_MODEL = "gemini-4-hydrogen"
+private const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
+private const val ATTEMPT_TIMEOUT_MS = 25_000L
 private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
-private val TRANSIENT_HTTP_CODES = setOf(408, 429, 500, 502, 503, 504)
+private val RETRYABLE_HTTP_CODES = setOf(404, 408, 429, 500, 502, 503, 504)
 
 class FajarAiRepository {
 
@@ -38,60 +38,64 @@ class FajarAiRepository {
 
     private val fajarSystemInstruction =
         "Anda adalah ALARM-IN, asisten alarm pintar yang hangat, tenang, elegan, dan fasih berbahasa Indonesia. " +
-            "Berikan respons yang alami, ringkas, menenangkan, dan relevan dengan konteks pengguna di Indonesia."
+            "Berikan respons yang alami, ringkas, menenangkan, dan relevan dengan konteks pengguna di Indonesia. " +
+            "Selalu kembalikan JSON murni tanpa teks tambahan atau blok markdown."
 
     private val musicSchema: JSONObject
         get() = JSONObject()
-            .put("type", "OBJECT")
+            .put("type", "object")
             .put(
                 "properties",
                 JSONObject().put(
                     "tracks",
                     JSONObject()
-                        .put("type", "ARRAY")
+                        .put("type", "array")
                         .put("description", "Daftar 5 rekomendasi musik yang beragam")
                         .put(
                             "items",
                             JSONObject()
-                                .put("type", "OBJECT")
+                                .put("type", "object")
                                 .put(
                                     "properties",
                                     JSONObject()
-                                        .put("title", JSONObject().put("type", "STRING").put("description", "Judul lagu asli yang relevan"))
-                                        .put("artist", JSONObject().put("type", "STRING").put("description", "Nama penyanyi atau musisi"))
-                                        .put("genre", JSONObject().put("type", "STRING").put("description", "Genre singkat"))
-                                        .put("mood", JSONObject().put("type", "STRING").put("description", "Nuansa musik singkat"))
-                                        .put("bpm", JSONObject().put("type", "INTEGER").put("description", "Perkiraan tempo BPM antara 45 dan 160"))
-                                        .put("reason", JSONObject().put("type", "STRING").put("description", "Alasan singkat 1 kalimat dalam bahasa Indonesia"))
-                                        .put("searchQuery", JSONObject().put("type", "STRING").put("description", "Kueri pencarian berisi judul dan artis"))
+                                        .put("title", JSONObject().put("type", "string").put("description", "Judul lagu asli yang relevan"))
+                                        .put("artist", JSONObject().put("type", "string").put("description", "Nama penyanyi atau musisi"))
+                                        .put("genre", JSONObject().put("type", "string").put("description", "Genre singkat"))
+                                        .put("mood", JSONObject().put("type", "string").put("description", "Nuansa musik singkat"))
+                                        .put("bpm", JSONObject().put("type", "integer").put("description", "Perkiraan tempo BPM antara 45 dan 160"))
+                                        .put("reason", JSONObject().put("type", "string").put("description", "Alasan singkat 1 kalimat dalam bahasa Indonesia"))
+                                        .put("searchQuery", JSONObject().put("type", "string").put("description", "Kueri pencarian berisi judul dan artis"))
                                 )
                         )
                 )
             )
+            .put("required", JSONArray().put("tracks"))
 
     private val briefingSchema: JSONObject
         get() = JSONObject()
-            .put("type", "OBJECT")
+            .put("type", "object")
             .put(
                 "properties",
                 JSONObject()
-                    .put("headline", JSONObject().put("type", "STRING").put("description", "Judul sapaan singkat 3-6 kata dalam bahasa Indonesia"))
-                    .put("spokenScript", JSONObject().put("type", "STRING").put("description", "Naskah suara sapaan bangun tidur alami dalam bahasa Indonesia, 2-4 kalimat tanpa emoji atau markdown"))
-                    .put("affirmation", JSONObject().put("type", "STRING").put("description", "Satu kalimat afirmasi positif singkat dalam bahasa Indonesia"))
+                    .put("headline", JSONObject().put("type", "string").put("description", "Judul sapaan singkat 3-6 kata dalam bahasa Indonesia"))
+                    .put("spokenScript", JSONObject().put("type", "string").put("description", "Naskah suara sapaan bangun tidur alami dalam bahasa Indonesia, 2-4 kalimat tanpa emoji atau markdown"))
+                    .put("affirmation", JSONObject().put("type", "string").put("description", "Satu kalimat afirmasi positif singkat dalam bahasa Indonesia"))
             )
+            .put("required", JSONArray().put("headline").put("spokenScript").put("affirmation"))
 
     private val sleepInsightSchema: JSONObject
         get() = JSONObject()
-            .put("type", "OBJECT")
+            .put("type", "object")
             .put(
                 "properties",
                 JSONObject()
-                    .put("summary", JSONObject().put("type", "STRING").put("description", "Ringkasan pola tidur pengguna dalam bahasa Indonesia, 1-2 kalimat"))
-                    .put("recommendation", JSONObject().put("type", "STRING").put("description", "Saran praktis dan menenangkan untuk kualitas tidur, 2 kalimat"))
-                    .put("optimalBedtime", JSONObject().put("type", "STRING").put("description", "Jam tidur ideal dalam format HH:mm"))
+                    .put("summary", JSONObject().put("type", "string").put("description", "Ringkasan pola tidur pengguna dalam bahasa Indonesia, 1-2 kalimat"))
+                    .put("recommendation", JSONObject().put("type", "string").put("description", "Saran praktis dan menenangkan untuk kualitas tidur, 2 kalimat"))
+                    .put("optimalBedtime", JSONObject().put("type", "string").put("description", "Jam tidur ideal dalam format HH:mm"))
             )
+            .put("required", JSONArray().put("summary").put("recommendation").put("optimalBedtime"))
 
-    private class TransientAiException(message: String, cause: Throwable? = null) : IOException(message, cause)
+    private class RetryableAiException(message: String, cause: Throwable? = null) : IOException(message, cause)
 
     private fun requireApiKey(): String {
         val key = BuildConfig.GEMINI_API_KEY.trim()
@@ -103,7 +107,133 @@ class FajarAiRepository {
         return key
     }
 
-    private suspend fun callGeminiJson(
+    private fun extractJsonObject(raw: String): String {
+        val trimmed = raw.trim()
+            .removePrefix("```json")
+            .removePrefix("```JSON")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+        val start = trimmed.indexOf('{')
+        val end = trimmed.lastIndexOf('}')
+        if (start >= 0 && end > start) {
+            return trimmed.substring(start, end + 1)
+        }
+        return trimmed
+    }
+
+    private fun extractInteractionsText(rawBody: String): String {
+        val root = JSONObject(rawBody)
+        val direct = root.optString("output_text", "")
+        if (direct.isNotBlank()) return direct
+
+        val outputs = root.optJSONArray("outputs") ?: return ""
+        return buildString {
+            for (i in 0 until outputs.length()) {
+                val out = outputs.optJSONObject(i) ?: continue
+                val directText = out.optString("text", "")
+                if (directText.isNotBlank()) {
+                    append(directText)
+                    continue
+                }
+                val contentArray = out.optJSONArray("content") ?: continue
+                for (j in 0 until contentArray.length()) {
+                    val part = contentArray.optJSONObject(j) ?: continue
+                    val partText = part.optString("text", "")
+                    if (partText.isNotBlank()) append(partText)
+                }
+            }
+        }.trim()
+    }
+
+    private fun extractGenerateContentText(rawBody: String): String {
+        return JSONObject(rawBody)
+            .optJSONArray("candidates")
+            ?.optJSONObject(0)
+            ?.optJSONObject("content")
+            ?.optJSONArray("parts")
+            ?.let { parts ->
+                buildString {
+                    for (i in 0 until parts.length()) {
+                        val chunk = parts.optJSONObject(i)?.optString("text").orEmpty()
+                        if (chunk.isNotEmpty()) append(chunk)
+                    }
+                }
+            }
+            .orEmpty()
+            .trim()
+    }
+
+    private fun formatHttpError(code: Int, modelName: String, rawBody: String): String {
+        val apiMessage = runCatching {
+            JSONObject(rawBody).optJSONObject("error")?.optString("message").orEmpty()
+        }.getOrDefault("")
+        return when (code) {
+            400 -> if (apiMessage.contains("API key", ignoreCase = true)) {
+                "GEMINI_API_KEY tidak valid. Periksa kembali nilai secret Anda."
+            } else {
+                "Permintaan AI ditolak (HTTP 400). ${apiMessage.ifBlank { "Coba ulangi lagi." }}"
+            }
+            401, 403 -> "Akses Gemini API ditolak (HTTP $code). Pastikan GEMINI_API_KEY valid dan aktif."
+            404 -> "Model AI '$modelName' tidak tersedia (HTTP 404)."
+            else -> "Gagal menghubungi Gemini API (HTTP $code). ${apiMessage.take(120)}"
+        }
+    }
+
+    private suspend fun callInteractionsApi(
+        modelName: String,
+        apiKey: String,
+        prompt: String,
+        schema: JSONObject,
+        includeSchema: Boolean
+    ): String = withContext(Dispatchers.IO) {
+        val payload = JSONObject()
+            .put("model", modelName)
+            .put("system_instruction", fajarSystemInstruction)
+            .put("input", prompt)
+
+        if (includeSchema) {
+            payload.put(
+                "response_format",
+                JSONObject()
+                    .put("type", "text")
+                    .put("mime_type", "application/json")
+                    .put("schema", schema)
+            )
+        }
+
+        val request = Request.Builder()
+            .url(INTERACTIONS_URL)
+            .addHeader("x-goog-api-key", apiKey)
+            .addHeader("Content-Type", "application/json")
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            val rawBody = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                if (response.code == 400 && includeSchema && (
+                        rawBody.contains("response_format", ignoreCase = true) ||
+                            rawBody.contains("schema", ignoreCase = true)
+                        )
+                ) {
+                    throw RetryableAiException("response_format rejected, retry without schema")
+                }
+                if (response.code in RETRYABLE_HTTP_CODES) {
+                    throw RetryableAiException(formatHttpError(response.code, modelName, rawBody))
+                }
+                throw IllegalStateException(formatHttpError(response.code, modelName, rawBody))
+            }
+
+            val text = extractJsonObject(extractInteractionsText(rawBody))
+            if (text.isBlank()) {
+                throw IllegalStateException("Respons AI kosong. Silakan coba lagi.")
+            }
+            text
+        }
+    }
+
+    private suspend fun callGenerateContentApi(
         modelName: String,
         apiKey: String,
         prompt: String,
@@ -135,7 +265,7 @@ class FajarAiRepository {
             )
 
         val request = Request.Builder()
-            .url("$GEMINI_BASE_URL/$modelName:generateContent")
+            .url("$GENERATE_CONTENT_BASE_URL/$modelName:generateContent")
             .addHeader("x-goog-api-key", apiKey)
             .addHeader("Content-Type", "application/json")
             .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
@@ -144,41 +274,13 @@ class FajarAiRepository {
         client.newCall(request).execute().use { response ->
             val rawBody = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
-                val apiMessage = runCatching {
-                    JSONObject(rawBody).optJSONObject("error")?.optString("message").orEmpty()
-                }.getOrDefault("")
-                if (response.code in TRANSIENT_HTTP_CODES) {
-                    throw TransientAiException("Layanan AI sedang sibuk (HTTP ${response.code}).")
+                if (response.code in RETRYABLE_HTTP_CODES) {
+                    throw RetryableAiException(formatHttpError(response.code, modelName, rawBody))
                 }
-                val message = when (response.code) {
-                    400 -> if (apiMessage.contains("API key", ignoreCase = true)) {
-                        "GEMINI_API_KEY tidak valid. Periksa kembali nilai secret Anda."
-                    } else {
-                        "Permintaan AI ditolak (HTTP 400). ${apiMessage.ifBlank { "Coba ulangi lagi." }}"
-                    }
-                    401, 403 -> "Akses Gemini API ditolak (HTTP ${response.code}). Pastikan GEMINI_API_KEY valid dan aktif."
-                    404 -> "Model AI '$modelName' tidak tersedia (HTTP 404)."
-                    else -> "Gagal menghubungi Gemini API (HTTP ${response.code})."
-                }
-                throw IllegalStateException(message)
+                throw IllegalStateException(formatHttpError(response.code, modelName, rawBody))
             }
 
-            val text = JSONObject(rawBody)
-                .optJSONArray("candidates")
-                ?.optJSONObject(0)
-                ?.optJSONObject("content")
-                ?.optJSONArray("parts")
-                ?.let { parts ->
-                    buildString {
-                        for (i in 0 until parts.length()) {
-                            val chunk = parts.optJSONObject(i)?.optString("text").orEmpty()
-                            if (chunk.isNotEmpty()) append(chunk)
-                        }
-                    }
-                }
-                .orEmpty()
-                .trim()
-
+            val text = extractJsonObject(extractGenerateContentText(rawBody))
             if (text.isBlank()) {
                 throw IllegalStateException("Respons AI kosong. Silakan coba lagi.")
             }
@@ -192,21 +294,41 @@ class FajarAiRepository {
         maxTokens: Int = 4096
     ): String {
         val apiKey = requireApiKey()
-        try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) {
-                callGeminiJson(PRIMARY_MODEL, apiKey, prompt, schema, maxTokens)
+        val jsonPrompt = "$prompt\n\nKembalikan hanya satu objek JSON valid sesuai struktur: $schema"
+        val attempts: List<Pair<String, suspend () -> String>> = listOf(
+            "interactions:$PRIMARY_MODEL" to {
+                callInteractionsApi(PRIMARY_MODEL, apiKey, prompt, schema, includeSchema = true)
+            },
+            "interactions-plain:$PRIMARY_MODEL" to {
+                callInteractionsApi(PRIMARY_MODEL, apiKey, jsonPrompt, schema, includeSchema = false)
+            },
+            "interactions:$FALLBACK_MODEL" to {
+                callInteractionsApi(FALLBACK_MODEL, apiKey, prompt, schema, includeSchema = true)
+            },
+            "generateContent:$PRIMARY_MODEL" to {
+                callGenerateContentApi(PRIMARY_MODEL, apiKey, prompt, schema, maxTokens)
+            },
+            "generateContent:$FALLBACK_MODEL" to {
+                callGenerateContentApi(FALLBACK_MODEL, apiKey, prompt, schema, maxTokens)
             }
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model timed out; falling back to $FALLBACK_MODEL", e)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: TransientAiException) {
-            Log.w(TAG, "Primary model transient error; falling back to $FALLBACK_MODEL", e)
+        )
+
+        var lastError: Exception? = null
+        for ((label, call) in attempts) {
+            try {
+                return withTimeout(ATTEMPT_TIMEOUT_MS) { call() }
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                Log.w(TAG, "$label timed out", e)
+                lastError = e
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: RetryableAiException) {
+                Log.w(TAG, "$label failed (retryable): ${e.message}")
+                lastError = e
+            }
         }
-        return withTimeout(FALLBACK_TIMEOUT_MS) {
-            callGeminiJson(FALLBACK_MODEL, apiKey, prompt, schema, maxTokens)
-        }
+        throw lastError ?: IllegalStateException("Gagal menghubungi layanan AI.")
     }
 
     suspend fun generateMusicRecommendations(
@@ -255,7 +377,9 @@ class FajarAiRepository {
         currentTimeText: String,
         nextAlarmText: String?,
         lastSleepSummary: String?,
-        persona: VoicePersona = VoicePersona.LEMBUT
+        persona: VoicePersona = VoicePersona.LEMBUT,
+        weatherText: String? = null,
+        routineText: String? = null
     ): MorningBriefing {
         val greetingName = userName.trim().ifEmpty { "Sahabat" }
         val styleInstruction = when (persona) {
@@ -268,11 +392,15 @@ class FajarAiRepository {
             VoicePersona.ABSURD ->
                 "Gaya suara: ABSURD, acak, kocak, tidak terduga ala humor internet Indonesia (misal analogi kucing, sendal, gravitasi kasur, atau rapat awan) agar langsung bikin kaget sekaligus tertawa."
         }
+        val weatherLine = if (!weatherText.isNullOrBlank()) "Cuaca saat ini: $weatherText." else ""
+        val routineLine = if (!routineText.isNullOrBlank()) "Agenda/rutinitas pagi pengguna: $routineText." else ""
         val prompt = """
             Buat sapaan suara alarm untuk pengguna bernama "$greetingName" pada pukul $currentTimeText.
             $styleInstruction
             Alarm berikutnya: ${nextAlarmText ?: "belum ada alarm aktif"}.
             Catatan tidur terakhir: ${lastSleepSummary ?: "belum tercatat"}.
+            $weatherLine
+            $routineLine
             Tulis naskah `spokenScript` dalam bahasa Indonesia alami yang enak dibacakan oleh Text-to-Speech (2-3 kalimat, tanpa emoji, tanpa markdown, tanpa kata kasar).
         """.trimIndent()
 

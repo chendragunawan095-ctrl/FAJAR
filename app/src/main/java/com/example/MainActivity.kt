@@ -125,7 +125,11 @@ class MainActivity : ComponentActivity() {
             speakGreeting = intent.getBooleanExtra(AlarmConstants.EXTRA_ALARM_SPEAK, true),
             greetingText = intent.getStringExtra(AlarmConstants.EXTRA_ALARM_GREETING).orEmpty(),
             toneKey = intent.getStringExtra(AlarmConstants.EXTRA_ALARM_TONE) ?: "fajar_lembut",
-            voiceStyle = intent.getStringExtra(AlarmConstants.EXTRA_ALARM_VOICE_STYLE) ?: "lembut"
+            voiceStyle = intent.getStringExtra(AlarmConstants.EXTRA_ALARM_VOICE_STYLE) ?: "lembut",
+            challengeType = intent.getStringExtra(AlarmConstants.EXTRA_ALARM_CHALLENGE) ?: "none",
+            maxSnoozeCount = intent.getIntExtra(AlarmConstants.EXTRA_ALARM_MAX_SNOOZE, 3),
+            fadeInEnabled = intent.getBooleanExtra(AlarmConstants.EXTRA_ALARM_FADE_IN, true),
+            snoozeUsedCount = intent.getIntExtra(AlarmConstants.EXTRA_ALARM_SNOOZE_USED, 0)
         )
     }
 }
@@ -243,6 +247,26 @@ private fun FajarMainShell(
     val voiceStatus by viewModel.voiceStatus.collectAsStateWithLifecycle()
     val isSpeaking by viewModel.isSpeaking.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val weatherState by viewModel.weatherState.collectAsStateWithLifecycle()
+    val ambientState by viewModel.ambientState.collectAsStateWithLifecycle()
+    val backupBusy by viewModel.backupBusy.collectAsStateWithLifecycle()
+    val backupStatusMessage by viewModel.backupStatusMessage.collectAsStateWithLifecycle()
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportBackupToUri(context, uri)
+        }
+    }
+
+    val restoreBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.restoreBackupFromUri(context, uri)
+        }
+    }
 
     var currentTab by remember { mutableStateOf(FajarTab.HOME) }
     var showSettings by remember { mutableStateOf(false) }
@@ -311,6 +335,8 @@ private fun FajarMainShell(
                                         savedMusicState = savedMusicState,
                                         preferences = preferences,
                                         briefingState = briefingState,
+                                        weatherState = weatherState,
+                                        ambientState = ambientState,
                                         musicRecState = musicRecState,
                                         sleepInsightState = sleepInsightState,
                                         selectedMood = selectedMood,
@@ -372,6 +398,8 @@ private fun FajarMainShell(
                             savedMusicState = savedMusicState,
                             preferences = preferences,
                             briefingState = briefingState,
+                            weatherState = weatherState,
+                            ambientState = ambientState,
                             musicRecState = musicRecState,
                             sleepInsightState = sleepInsightState,
                             selectedMood = selectedMood,
@@ -426,9 +454,21 @@ private fun FajarMainShell(
                 preferences = preferences,
                 voiceStatus = voiceStatus,
                 updateState = updateState,
+                backupBusy = backupBusy,
+                backupStatusMessage = backupStatusMessage,
                 onDismiss = { showSettings = false },
-                onSave = { rate, pitch, targetMin, name, updateSource ->
-                    viewModel.updatePreferences(rate, pitch, targetMin, name, updateSource)
+                onSave = { rate, pitch, targetMin, name, updateSource, bedtimeReminder, weatherCity, morningRoutine, webhookUrl ->
+                    viewModel.updatePreferences(
+                        speechRate = rate,
+                        speechPitch = pitch,
+                        targetSleepMinutes = targetMin,
+                        displayName = name,
+                        updateSource = updateSource,
+                        bedtimeReminderEnabled = bedtimeReminder,
+                        weatherCity = weatherCity,
+                        morningRoutine = morningRoutine,
+                        backupWebhookUrl = webhookUrl
+                    )
                 },
                 onTestVoice = { text, rate, pitch ->
                     voiceEngine.speak(text, rate.toFloat(), pitch.toFloat())
@@ -449,6 +489,15 @@ private fun FajarMainShell(
                 },
                 onInstallUpdate = {
                     viewModel.installDownloadedUpdate(context)
+                },
+                onExportBackup = {
+                    exportBackupLauncher.launch(com.example.data.AlarmBackupManager.suggestedFileName())
+                },
+                onRestoreBackup = {
+                    restoreBackupLauncher.launch(arrayOf("application/json", "*/*"))
+                },
+                onUploadBackupWebhook = { url ->
+                    viewModel.uploadBackupToWebhook(url)
                 }
             )
         }
@@ -464,6 +513,8 @@ private fun FajarTabContent(
     savedMusicState: com.example.data.UiState<List<com.example.data.SavedMusicTrack>>,
     preferences: com.example.data.UserPreferences,
     briefingState: com.example.data.UiState<com.example.data.MorningBriefing>,
+    weatherState: com.example.data.UiState<com.example.data.WeatherSummary>,
+    ambientState: com.example.alarm.AmbientSoundState,
     musicRecState: com.example.data.UiState<List<com.example.data.MusicRecommendation>>,
     sleepInsightState: com.example.data.UiState<com.example.data.SleepInsight>,
     selectedMood: com.example.data.MusicMoodPreset,
@@ -484,6 +535,7 @@ private fun FajarTabContent(
             savedMusicState = savedMusicState,
             preferences = preferences,
             briefingState = briefingState,
+            weatherState = weatherState,
             selectedPersona = selectedPersona,
             isSpeaking = isSpeaking,
             postNotificationsGranted = postNotificationsGranted,
@@ -492,6 +544,7 @@ private fun FajarTabContent(
             getCountdown = { viewModel.getNextAlarmCountdown(it) },
             onSelectPersona = { viewModel.selectVoicePersona(it) },
             onGenerateBriefing = { viewModel.generateMorningBriefing(it) },
+            onRefreshWeather = { viewModel.refreshWeather() },
             onSpeakText = { viewModel.speakWithPersona(it, selectedPersona) },
             onStopSpeaking = { viewModel.stopSpeaking() },
             onNavigate = onNavigate,
@@ -522,6 +575,11 @@ private fun FajarTabContent(
             sleepState = sleepState,
             preferences = preferences,
             insightState = sleepInsightState,
+            ambientState = ambientState,
+            onSelectAmbientSound = { viewModel.selectAmbientSound(it) },
+            onSelectAmbientDuration = { viewModel.selectAmbientDuration(it) },
+            onSetAmbientVolume = { viewModel.setAmbientVolume(it) },
+            onToggleAmbientPlayback = { viewModel.toggleAmbientPlayback() },
             onStartSleep = { viewModel.startSleepTracking() },
             onFinishSleep = { q, m, n -> viewModel.finishSleepTracking(q, m, n) },
             onCancelSleep = { viewModel.cancelSleepTracking() },

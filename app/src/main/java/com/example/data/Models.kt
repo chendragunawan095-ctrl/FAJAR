@@ -95,6 +95,39 @@ enum class VoicePersona(
     }
 }
 
+enum class WakeChallenge(val key: String, val displayName: String, val subtitle: String) {
+    NONE("none", "Langsung", "Langsung mati dengan 1 ketukan"),
+    MATH("math", "Matematika", "Selesaikan 2 hitungan cepat"),
+    SHAKE("shake", "Goyang HP", "Goyangkan perangkat 12 kali"),
+    QUOTE("quote", "Ketik Kalimat", "Ketik kalimat afirmasi pagi");
+
+    companion object {
+        fun fromKey(key: String?): WakeChallenge =
+            entries.firstOrNull { it.key == key } ?: NONE
+    }
+}
+
+enum class AmbientSound(val key: String, val displayName: String, val subtitle: String) {
+    RAIN("rain", "Hujan Lembut", "Rintik hujan malam yang menenangkan"),
+    OCEAN("ocean", "Ombak Malam", "Deru ombak pantai perlahan"),
+    BROWN_NOISE("brown_noise", "Brown Noise", "Derau rendah peredam bising");
+
+    companion object {
+        fun fromKey(key: String?): AmbientSound =
+            entries.firstOrNull { it.key == key } ?: RAIN
+    }
+}
+
+data class WeatherSummary(
+    val city: String,
+    val temperatureC: Int,
+    val conditionText: String,
+    val weatherCode: Int,
+    val fetchedAtMillis: Long = System.currentTimeMillis()
+) {
+    fun shortLabel(): String = "$city · ${temperatureC}°C · $conditionText"
+}
+
 data class AlarmRecord(
     val id: String = "",
     val label: String = "Bangun Pagi",
@@ -106,6 +139,9 @@ data class AlarmRecord(
     val greetingText: String = VoicePersona.LEMBUT.presets.first(),
     val toneKey: String = AlarmTone.FAJAR_LEMBUT.key,
     val voiceStyle: String = VoicePersona.LEMBUT.key,
+    val challengeType: String = WakeChallenge.NONE.key,
+    val maxSnoozeCount: Int = 3,
+    val fadeInEnabled: Boolean = true,
     val createdAtMillis: Long = System.currentTimeMillis(),
     val updatedAtMillis: Long = System.currentTimeMillis()
 ) {
@@ -166,7 +202,20 @@ data class UserPreferences(
     val displayName: String = "",
     val activeSleepStartMillis: Long = 0L,
     val updateSource: String = "",
+    val bedtimeReminderEnabled: Boolean = false,
+    val weatherCity: String = "Jakarta",
+    val morningRoutine: String = "",
+    val backupWebhookUrl: String = "",
     val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+data class BackupSnapshot(
+    val schemaVersion: Int = 1,
+    val exportedAtMillis: Long = System.currentTimeMillis(),
+    val alarms: List<AlarmRecord>,
+    val sleepSessions: List<SleepSession>,
+    val savedMusic: List<SavedMusicTrack>,
+    val preferences: UserPreferences
 )
 
 data class MusicRecommendation(
@@ -199,7 +248,11 @@ data class ActiveRingingAlarm(
     val speakGreeting: Boolean,
     val greetingText: String,
     val toneKey: String,
-    val voiceStyle: String = VoicePersona.LEMBUT.key
+    val voiceStyle: String = VoicePersona.LEMBUT.key,
+    val challengeType: String = WakeChallenge.NONE.key,
+    val maxSnoozeCount: Int = 3,
+    val fadeInEnabled: Boolean = true,
+    val snoozeUsedCount: Int = 0
 )
 
 enum class MusicMoodPreset(val label: String, val description: String) {

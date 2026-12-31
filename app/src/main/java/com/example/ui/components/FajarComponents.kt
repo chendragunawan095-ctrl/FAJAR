@@ -160,9 +160,11 @@ fun PillBadge(
     label: String,
     icon: ImageVector? = null,
     tint: Color = DawnAmber,
-    containerColor: Color = tint.copy(alpha = 0.16f)
+    containerColor: Color = tint.copy(alpha = 0.16f),
+    modifier: Modifier = Modifier
 ) {
     Surface(
+        modifier = modifier,
         shape = RoundedCornerShape(50),
         color = containerColor
     ) {

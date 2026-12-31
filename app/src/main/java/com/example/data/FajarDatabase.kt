@@ -26,6 +26,9 @@ data class AlarmEntity(
     val greetingText: String,
     val toneKey: String,
     val voiceStyle: String,
+    val challengeType: String = "none",
+    val maxSnoozeCount: Int = 3,
+    val fadeInEnabled: Boolean = true,
     val createdAtMillis: Long,
     val updatedAtMillis: Long
 )
@@ -64,6 +67,10 @@ data class UserPreferencesEntity(
     val displayName: String,
     val activeSleepStartMillis: Long,
     val updateSource: String = "",
+    val bedtimeReminderEnabled: Boolean = false,
+    val weatherCity: String = "Jakarta",
+    val morningRoutine: String = "",
+    val backupWebhookUrl: String = "",
     val updatedAtMillis: Long
 )
 
@@ -83,6 +90,15 @@ interface AlarmDao {
 
     @Query("DELETE FROM alarms WHERE id = :id")
     suspend fun deleteAlarmById(id: String)
+
+    @Query("SELECT * FROM alarms ORDER BY hour ASC, minute ASC, label ASC")
+    suspend fun getAllAlarms(): List<AlarmEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAlarms(alarms: List<AlarmEntity>)
+
+    @Query("DELETE FROM alarms")
+    suspend fun deleteAllAlarms()
 }
 
 @Dao
@@ -95,6 +111,15 @@ interface SleepSessionDao {
 
     @Query("DELETE FROM sleep_sessions WHERE id = :id")
     suspend fun deleteSleepSessionById(id: String)
+
+    @Query("SELECT * FROM sleep_sessions ORDER BY wakeTimeMillis DESC")
+    suspend fun getAllSleepSessions(): List<SleepSessionEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSleepSessions(sessions: List<SleepSessionEntity>)
+
+    @Query("DELETE FROM sleep_sessions")
+    suspend fun deleteAllSleepSessions()
 }
 
 @Dao
@@ -107,12 +132,24 @@ interface SavedMusicDao {
 
     @Query("DELETE FROM saved_music WHERE id = :id")
     suspend fun deleteSavedMusicById(id: String)
+
+    @Query("SELECT * FROM saved_music ORDER BY createdAtMillis DESC")
+    suspend fun getAllSavedMusic(): List<SavedMusicEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSavedMusicList(tracks: List<SavedMusicEntity>)
+
+    @Query("DELETE FROM saved_music")
+    suspend fun deleteAllSavedMusic()
 }
 
 @Dao
 interface UserPreferencesDao {
     @Query("SELECT * FROM user_preferences WHERE id = 1 LIMIT 1")
     fun observePreferences(): Flow<UserPreferencesEntity?>
+
+    @Query("SELECT * FROM user_preferences WHERE id = 1 LIMIT 1")
+    suspend fun getPreferencesOnce(): UserPreferencesEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPreferences(preferences: UserPreferencesEntity)
@@ -125,7 +162,7 @@ interface UserPreferencesDao {
         SavedMusicEntity::class,
         UserPreferencesEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class FajarDatabase : RoomDatabase() {
@@ -146,6 +183,18 @@ abstract class FajarDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE alarms ADD COLUMN challengeType TEXT NOT NULL DEFAULT 'none'")
+                db.execSQL("ALTER TABLE alarms ADD COLUMN maxSnoozeCount INTEGER NOT NULL DEFAULT 3")
+                db.execSQL("ALTER TABLE alarms ADD COLUMN fadeInEnabled INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE user_preferences ADD COLUMN bedtimeReminderEnabled INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE user_preferences ADD COLUMN weatherCity TEXT NOT NULL DEFAULT 'Jakarta'")
+                db.execSQL("ALTER TABLE user_preferences ADD COLUMN morningRoutine TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE user_preferences ADD COLUMN backupWebhookUrl TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): FajarDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -153,7 +202,7 @@ abstract class FajarDatabase : RoomDatabase() {
                     FajarDatabase::class.java,
                     "fajar_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

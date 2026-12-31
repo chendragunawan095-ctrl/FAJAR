@@ -66,6 +66,7 @@ import com.example.data.AlarmRecord
 import com.example.data.AlarmTone
 import com.example.data.UiState
 import com.example.data.VoicePersona
+import com.example.data.WakeChallenge
 import com.example.ui.components.DuskGlassCard
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.PillBadge
@@ -81,7 +82,9 @@ import com.example.ui.theme.NightIndigo
 import com.example.ui.theme.SerenityBlue
 import com.example.ui.theme.WarmGold
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.graphics.Color
 
 @Composable
@@ -301,6 +304,9 @@ private fun AlarmItemCard(
         Spacer(modifier = Modifier.height(10.dp))
 
         Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -315,6 +321,14 @@ private fun AlarmItemCard(
                     label = persona.displayName,
                     icon = Icons.Outlined.GraphicEq,
                     tint = personaAccent(persona)
+                )
+            }
+            val challenge = WakeChallenge.fromKey(alarm.challengeType)
+            if (challenge != WakeChallenge.NONE) {
+                PillBadge(
+                    label = "Misi: ${challenge.displayName}",
+                    icon = Icons.Rounded.FitnessCenter,
+                    tint = SerenityBlue
                 )
             }
             PillBadge(
@@ -414,6 +428,15 @@ private fun AlarmEditorSheet(
     }
     var selectedTone by remember(initial) {
         mutableStateOf(AlarmTone.fromKey(initial?.toneKey))
+    }
+    var selectedChallenge by remember(initial) {
+        mutableStateOf(WakeChallenge.fromKey(initial?.challengeType))
+    }
+    var maxSnoozeCount by remember(initial) {
+        mutableIntStateOf((initial?.maxSnoozeCount ?: 3).coerceIn(0, 5))
+    }
+    var fadeInEnabled by remember(initial) {
+        mutableStateOf(initial?.fadeInEnabled ?: true)
     }
 
     val dayChoices = listOf(
@@ -709,6 +732,124 @@ private fun AlarmEditorSheet(
                 }
             }
 
+            DuskGlassCard(containerColor = ElevatedDusk.copy(alpha = 0.65f)) {
+                Text(
+                    text = "Misi Anti-Tidur Lagi",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = selectedChallenge.subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    WakeChallenge.entries.forEach { challenge ->
+                        val selected = challenge == selectedChallenge
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) SerenityBlue.copy(alpha = 0.24f) else NightIndigo.copy(alpha = 0.7f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) SerenityBlue else HairlineDusk.copy(alpha = 0.55f)
+                            ),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .clickable { selectedChallenge = challenge }
+                                .testTag("alarm_challenge_${challenge.key}")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            ) {
+                                Text(
+                                    text = challenge.displayName,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (selected) SerenityBlue else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    text = "Batas Tunda Pintar (Snooze)",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = if (maxSnoozeCount == 0) {
+                        "Snooze dimatikan — alarm harus langsung diselesaikan"
+                    } else {
+                        "Maksimal $maxSnoozeCount× (durasi mengecil: 10 → 7 → 5 → 3 mnt)"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    (0..5).forEach { count ->
+                        val selected = count == maxSnoozeCount
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) DawnAmber else NightIndigo.copy(alpha = 0.7f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clickable { maxSnoozeCount = count }
+                                .testTag("alarm_snooze_limit_$count")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = if (count == 0) "Off" else "${count}×",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = if (selected) InkMidnight else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Volume Bertahap (Fade-In)",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Suara naik perlahan selama 15 detik",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = fadeInEnabled,
+                        onCheckedChange = { fadeInEnabled = it },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = InkMidnight,
+                            checkedTrackColor = DawnAmber
+                        ),
+                        modifier = Modifier.testTag("alarm_fade_in_switch")
+                    )
+                }
+            }
+
             Button(
                 onClick = {
                     val record = AlarmRecord(
@@ -721,7 +862,10 @@ private fun AlarmEditorSheet(
                         speakGreeting = speakGreeting,
                         greetingText = greetingText.trim(),
                         toneKey = selectedTone.key,
-                        voiceStyle = selectedPersona.key
+                        voiceStyle = selectedPersona.key,
+                        challengeType = selectedChallenge.key,
+                        maxSnoozeCount = maxSnoozeCount,
+                        fadeInEnabled = fadeInEnabled
                     )
                     onSave(record)
                 },

@@ -23,6 +23,9 @@ private const val TAG = "AlarmScheduler"
 
 object AlarmConstants {
     const val CHANNEL_ID = "fajar_alarm_channel"
+    const val BEDTIME_CHANNEL_ID = "alarm_in_bedtime_channel"
+    const val BEDTIME_REQUEST_CODE = 8801
+    const val BEDTIME_NOTIFICATION_ID = 8802
     const val EXTRA_ALARM_ID = "extra_alarm_id"
     const val EXTRA_ALARM_LABEL = "extra_alarm_label"
     const val EXTRA_ALARM_HOUR = "extra_alarm_hour"
@@ -31,7 +34,22 @@ object AlarmConstants {
     const val EXTRA_ALARM_GREETING = "extra_alarm_greeting"
     const val EXTRA_ALARM_TONE = "extra_alarm_tone"
     const val EXTRA_ALARM_VOICE_STYLE = "extra_alarm_voice_style"
+    const val EXTRA_ALARM_CHALLENGE = "extra_alarm_challenge"
+    const val EXTRA_ALARM_MAX_SNOOZE = "extra_alarm_max_snooze"
+    const val EXTRA_ALARM_FADE_IN = "extra_alarm_fade_in"
+    const val EXTRA_ALARM_SNOOZE_USED = "extra_alarm_snooze_used"
+    const val EXTRA_BEDTIME_ALARM_LABEL = "extra_bedtime_alarm_label"
+    const val EXTRA_BEDTIME_ALARM_TIME = "extra_bedtime_alarm_time"
+    const val EXTRA_BEDTIME_TARGET_HOURS = "extra_bedtime_target_hours"
     const val ACTION_ALARM_TRIGGER = "com.example.ACTION_FAJAR_ALARM_TRIGGER"
+    const val ACTION_BEDTIME_REMINDER = "com.example.ACTION_ALARM_IN_BEDTIME_REMINDER"
+
+    fun snoozeMinutesForAttempt(usedCount: Int): Int = when (usedCount.coerceAtLeast(0)) {
+        0 -> 10
+        1 -> 7
+        2 -> 5
+        else -> 3
+    }
 }
 
 class AlarmScheduler(private val context: Context) {
@@ -40,22 +58,33 @@ class AlarmScheduler(private val context: Context) {
         context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
 
     private var previewRingtone: Ringtone? = null
+    private val ringPlayer = AlarmRingPlayer(context.applicationContext)
 
     fun ensureNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = context.getSystemService(NotificationManager::class.java) ?: return
-            val existing = manager.getNotificationChannel(AlarmConstants.CHANNEL_ID)
-            if (existing != null) return
-            val channel = NotificationChannel(
-                AlarmConstants.CHANNEL_ID,
-                context.getString(R.string.notification_channel_alarm),
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = context.getString(R.string.notification_channel_alarm_desc)
-                enableVibration(true)
-                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+            if (manager.getNotificationChannel(AlarmConstants.CHANNEL_ID) == null) {
+                val channel = NotificationChannel(
+                    AlarmConstants.CHANNEL_ID,
+                    context.getString(R.string.notification_channel_alarm),
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = context.getString(R.string.notification_channel_alarm_desc)
+                    enableVibration(true)
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                }
+                manager.createNotificationChannel(channel)
             }
-            manager.createNotificationChannel(channel)
+            if (manager.getNotificationChannel(AlarmConstants.BEDTIME_CHANNEL_ID) == null) {
+                val bedtimeChannel = NotificationChannel(
+                    AlarmConstants.BEDTIME_CHANNEL_ID,
+                    context.getString(R.string.notification_channel_bedtime),
+                    NotificationManager.IMPORTANCE_DEFAULT
+                ).apply {
+                    description = context.getString(R.string.notification_channel_bedtime_desc)
+                }
+                manager.createNotificationChannel(bedtimeChannel)
+            }
         }
     }
 
@@ -146,22 +175,29 @@ class AlarmScheduler(private val context: Context) {
         greetingText: String,
         toneKey: String,
         voiceStyle: String = "lembut",
-        snoozeMinutes: Int = 5
+        challengeType: String = "none",
+        maxSnoozeCount: Int = 3,
+        fadeInEnabled: Boolean = true,
+        snoozeUsedCount: Int = 0,
+        snoozeMinutes: Int = AlarmConstants.snoozeMinutesForAttempt(snoozeUsedCount)
     ) {
         val manager = alarmManager ?: return
         val triggerAt = System.currentTimeMillis() + snoozeMinutes * 60_000L
         val record = AlarmRecord(
-            id = "${alarmId}_snooze",
-            label = "$label (Tunda)",
+            id = "${alarmId.removeSuffix("_snooze")}_snooze",
+            label = if (label.endsWith("(Tunda)")) label else "$label (Tunda)",
             hour = hour,
             minute = minute,
             enabled = true,
             speakGreeting = speakGreeting,
             greetingText = greetingText,
             toneKey = toneKey,
-            voiceStyle = voiceStyle
+            voiceStyle = voiceStyle,
+            challengeType = challengeType,
+            maxSnoozeCount = maxSnoozeCount,
+            fadeInEnabled = fadeInEnabled
         )
-        val pendingIntent = buildBroadcastPendingIntent(record)
+        val pendingIntent = buildBroadcastPendingIntent(record, snoozeUsedCount + 1)
         try {
             if (canScheduleExactAlarms()) {
                 manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pendingIntent)
@@ -195,9 +231,64 @@ class AlarmScheduler(private val context: Context) {
         alarms.forEach { alarm ->
             if (alarm.enabled) schedule(alarm) else cancel(alarm.id)
         }
+        AlarmWidgetProvider.refreshAll(context)
     }
 
-    private fun buildBroadcastPendingIntent(alarm: AlarmRecord): PendingIntent {
+    fun scheduleBedtimeReminder(
+        alarms: List<AlarmRecord>,
+        targetSleepMinutes: Int,
+        enabled: Boolean
+    ) {
+        cancelBedtimeReminder()
+        if (!enabled) return
+        val manager = alarmManager ?: return
+        val nextAlarm = alarms
+            .filter { it.enabled }
+            .minByOrNull { nextTriggerMillis(it.hour, it.minute, it.repeatDays) }
+            ?: return
+
+        val alarmTriggerAt = nextTriggerMillis(nextAlarm.hour, nextAlarm.minute, nextAlarm.repeatDays)
+        val bedtimeMillis = alarmTriggerAt - targetSleepMinutes.coerceIn(240, 720) * 60_000L
+        if (bedtimeMillis <= System.currentTimeMillis() + 60_000L) return
+
+        val intent = Intent(context, BedtimeReminderReceiver::class.java).apply {
+            action = AlarmConstants.ACTION_BEDTIME_REMINDER
+            putExtra(AlarmConstants.EXTRA_BEDTIME_ALARM_LABEL, nextAlarm.label)
+            putExtra(AlarmConstants.EXTRA_BEDTIME_ALARM_TIME, nextAlarm.formattedTime())
+            putExtra(AlarmConstants.EXTRA_BEDTIME_TARGET_HOURS, (targetSleepMinutes / 60).coerceIn(4, 12))
+        }
+        val pi = PendingIntent.getBroadcast(
+            context,
+            AlarmConstants.BEDTIME_REQUEST_CODE,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        try {
+            manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, bedtimeMillis, pi)
+            Log.d(TAG, "Scheduled bedtime reminder at $bedtimeMillis for ${nextAlarm.formattedTime()}")
+        } catch (se: SecurityException) {
+            Log.w(TAG, "Could not schedule bedtime reminder", se)
+        }
+    }
+
+    fun cancelBedtimeReminder() {
+        val manager = alarmManager ?: return
+        val intent = Intent(context, BedtimeReminderReceiver::class.java).apply {
+            action = AlarmConstants.ACTION_BEDTIME_REMINDER
+        }
+        val pi = PendingIntent.getBroadcast(
+            context,
+            AlarmConstants.BEDTIME_REQUEST_CODE,
+            intent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        )
+        if (pi != null) {
+            manager.cancel(pi)
+            pi.cancel()
+        }
+    }
+
+    private fun buildBroadcastPendingIntent(alarm: AlarmRecord, snoozeUsedCount: Int = 0): PendingIntent {
         val intent = Intent(context, AlarmReceiver::class.java).apply {
             action = AlarmConstants.ACTION_ALARM_TRIGGER
             putExtra(AlarmConstants.EXTRA_ALARM_ID, alarm.id)
@@ -208,6 +299,10 @@ class AlarmScheduler(private val context: Context) {
             putExtra(AlarmConstants.EXTRA_ALARM_GREETING, alarm.greetingText)
             putExtra(AlarmConstants.EXTRA_ALARM_TONE, alarm.toneKey)
             putExtra(AlarmConstants.EXTRA_ALARM_VOICE_STYLE, alarm.voiceStyle)
+            putExtra(AlarmConstants.EXTRA_ALARM_CHALLENGE, alarm.challengeType)
+            putExtra(AlarmConstants.EXTRA_ALARM_MAX_SNOOZE, alarm.maxSnoozeCount)
+            putExtra(AlarmConstants.EXTRA_ALARM_FADE_IN, alarm.fadeInEnabled)
+            putExtra(AlarmConstants.EXTRA_ALARM_SNOOZE_USED, snoozeUsedCount)
         }
         return PendingIntent.getBroadcast(
             context,
@@ -215,6 +310,16 @@ class AlarmScheduler(private val context: Context) {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+    }
+
+    fun startRingingTone(tone: AlarmTone, fadeInEnabled: Boolean) {
+        stopTonePreview()
+        ringPlayer.start(tone, fadeInEnabled)
+    }
+
+    fun stopRingingTone() {
+        ringPlayer.stop()
+        stopTonePreview()
     }
 
     fun playTonePreview(tone: AlarmTone) {

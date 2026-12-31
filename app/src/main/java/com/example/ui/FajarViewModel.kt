@@ -25,6 +25,15 @@ import com.example.update.AppUpdateInfo
 import com.example.update.AppUpdateState
 import com.example.update.FajarAppUpdater
 import android.content.Context
+import android.net.Uri
+import com.example.alarm.AlarmConstants
+import com.example.alarm.AmbientSoundEngine
+import com.example.alarm.AmbientSoundState
+import com.example.data.AlarmBackupManager
+import com.example.data.AmbientSound
+import com.example.data.WakeChallenge
+import com.example.data.WeatherRepository
+import com.example.data.WeatherSummary
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -50,7 +59,9 @@ class FajarViewModel(
     private val repository: FajarRepository,
     private val aiRepository: FajarAiRepository,
     private val alarmScheduler: AlarmScheduler,
-    val voiceEngine: IndonesianVoiceEngine
+    val voiceEngine: IndonesianVoiceEngine,
+    private val weatherRepository: WeatherRepository = WeatherRepository(),
+    val ambientSoundEngine: AmbientSoundEngine = AmbientSoundEngine()
 ) : ViewModel() {
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -58,9 +69,18 @@ class FajarViewModel(
 
     val voiceStatus: StateFlow<VoiceEngineStatus> = voiceEngine.status
     val isSpeaking: StateFlow<Boolean> = voiceEngine.isSpeaking
+    val ambientState: StateFlow<AmbientSoundState> = ambientSoundEngine.state
 
     val alarmsState: StateFlow<UiState<List<AlarmRecord>>> = repository.observeAlarms()
-        .onEach { alarms -> alarmScheduler.syncAlarms(alarms) }
+        .onEach { alarms ->
+            alarmScheduler.syncAlarms(alarms)
+            val prefs = preferencesState.value
+            alarmScheduler.scheduleBedtimeReminder(
+                alarms = alarms,
+                targetSleepMinutes = prefs.targetSleepMinutes,
+                enabled = prefs.bedtimeReminderEnabled
+            )
+        }
         .map<List<AlarmRecord>, UiState<List<AlarmRecord>>> { UiState.Success(it) }
         .catch { error ->
             if (error is CancellationException) throw error
@@ -131,8 +151,18 @@ class FajarViewModel(
     private val _updateState = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
     val updateState: StateFlow<AppUpdateState> = _updateState.asStateFlow()
 
+    private val _weatherState = MutableStateFlow<UiState<WeatherSummary>>(UiState.Idle)
+    val weatherState: StateFlow<UiState<WeatherSummary>> = _weatherState.asStateFlow()
+
+    private val _backupBusy = MutableStateFlow(false)
+    val backupBusy: StateFlow<Boolean> = _backupBusy.asStateFlow()
+
+    private val _backupStatusMessage = MutableStateFlow<String?>(null)
+    val backupStatusMessage: StateFlow<String?> = _backupStatusMessage.asStateFlow()
+
     private var updateDownloadJob: Job? = null
     private var didAutoCheckUpdate = false
+    private var lastFetchedWeatherCity: String? = null
 
     init {
         viewModelScope.launch {
@@ -143,6 +173,11 @@ class FajarViewModel(
                         didAutoCheckUpdate = true
                         checkForAppUpdateSilently(source)
                     }
+                }
+                val city = prefs.weatherCity.trim().ifEmpty { "Jakarta" }
+                if (lastFetchedWeatherCity != city) {
+                    lastFetchedWeatherCity = city
+                    refreshWeather(city, silent = true)
                 }
             }
         }
@@ -216,7 +251,8 @@ class FajarViewModel(
 
     fun triggerRingingAlarm(ringing: ActiveRingingAlarm) {
         _activeRingingAlarm.value = ringing
-        alarmScheduler.playTonePreview(AlarmTone.fromKey(ringing.toneKey))
+        ambientSoundEngine.stop()
+        alarmScheduler.startRingingTone(AlarmTone.fromKey(ringing.toneKey), ringing.fadeInEnabled)
         if (ringing.speakGreeting && ringing.greetingText.isNotBlank()) {
             val persona = VoicePersona.fromKey(ringing.voiceStyle)
             speakWithPersona(ringing.greetingText, persona)
@@ -235,14 +271,23 @@ class FajarViewModel(
                 speakGreeting = alarm.speakGreeting,
                 greetingText = text,
                 toneKey = alarm.toneKey,
-                voiceStyle = persona.key
+                voiceStyle = persona.key,
+                challengeType = WakeChallenge.fromKey(alarm.challengeType).key,
+                maxSnoozeCount = alarm.maxSnoozeCount.coerceIn(0, 5),
+                fadeInEnabled = alarm.fadeInEnabled,
+                snoozeUsedCount = 0
             )
         )
     }
 
     fun snoozeActiveAlarm() {
         val current = _activeRingingAlarm.value ?: return
-        alarmScheduler.stopTonePreview()
+        if (current.snoozeUsedCount >= current.maxSnoozeCount) {
+            _events.tryEmit("Batas snooze sudah habis. Selesaikan misi untuk mematikan alarm.")
+            return
+        }
+        val snoozeMinutes = AlarmConstants.snoozeMinutesForAttempt(current.snoozeUsedCount)
+        alarmScheduler.stopRingingTone()
         voiceEngine.stop()
         alarmScheduler.scheduleSnooze(
             alarmId = current.alarmId,
@@ -253,14 +298,18 @@ class FajarViewModel(
             greetingText = current.greetingText,
             toneKey = current.toneKey,
             voiceStyle = current.voiceStyle,
-            snoozeMinutes = 5
+            challengeType = current.challengeType,
+            maxSnoozeCount = current.maxSnoozeCount,
+            fadeInEnabled = current.fadeInEnabled,
+            snoozeUsedCount = current.snoozeUsedCount,
+            snoozeMinutes = snoozeMinutes
         )
         _activeRingingAlarm.value = null
-        _events.tryEmit("Alarm ditunda 5 menit.")
+        _events.tryEmit("Alarm ditunda $snoozeMinutes menit.")
     }
 
     fun dismissActiveAlarm() {
-        alarmScheduler.stopTonePreview()
+        alarmScheduler.stopRingingTone()
         voiceEngine.stop()
         _activeRingingAlarm.value = null
         _events.tryEmit("Selamat beraktivitas hari ini!")
@@ -410,6 +459,119 @@ class FajarViewModel(
         }
     }
 
+    // --- Ambient Sleep Sounds ---
+
+    fun selectAmbientSound(sound: AmbientSound) = ambientSoundEngine.selectSound(sound)
+    fun selectAmbientDuration(minutes: Int) = ambientSoundEngine.selectDurationMinutes(minutes)
+    fun setAmbientVolume(volume: Float) = ambientSoundEngine.setVolume(volume)
+    fun toggleAmbientPlayback() {
+        val s = ambientSoundEngine.state.value
+        if (s.isPlaying) {
+            ambientSoundEngine.stop()
+        } else {
+            ambientSoundEngine.start(s.sound, s.selectedMinutes, s.volume)
+        }
+    }
+
+    // --- Weather ---
+
+    fun refreshWeather(cityOverride: String? = null, silent: Boolean = false) {
+        val city = (cityOverride ?: preferencesState.value.weatherCity).trim().ifEmpty { "Jakarta" }
+        viewModelScope.launch {
+            _weatherState.value = UiState.Loading
+            val result = weatherRepository.fetchCurrentWeather(city)
+            result.onSuccess { summary ->
+                _weatherState.value = UiState.Success(summary)
+                if (!silent) {
+                    _events.tryEmit("Cuaca ${summary.shortLabel()}")
+                }
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "Gagal memuat cuaca."
+                _weatherState.value = UiState.Error(msg)
+                if (!silent) _events.tryEmit(msg)
+            }
+        }
+    }
+
+    // --- Backup & Restore (Google Drive / File) ---
+
+    fun exportBackupToUri(context: Context, uri: Uri) {
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            _backupBusy.value = true
+            _backupStatusMessage.value = null
+            try {
+                val snapshot = repository.exportBackupSnapshot().getOrThrow()
+                val json = AlarmBackupManager.encodeToJson(snapshot)
+                AlarmBackupManager.writeToUri(appContext, uri, json).getOrThrow()
+                val msg = "Backup tersimpan (${snapshot.alarms.size} alarm, ${snapshot.sleepSessions.size} sesi tidur, ${snapshot.savedMusic.size} lagu)."
+                _backupStatusMessage.value = msg
+                _events.tryEmit(msg)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val err = e.localizedMessage ?: "Gagal menyimpan file backup."
+                _backupStatusMessage.value = err
+                _events.tryEmit(err)
+            } finally {
+                _backupBusy.value = false
+            }
+        }
+    }
+
+    fun restoreBackupFromUri(context: Context, uri: Uri) {
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            _backupBusy.value = true
+            _backupStatusMessage.value = null
+            try {
+                val raw = AlarmBackupManager.readFromUri(appContext, uri).getOrThrow()
+                val snapshot = AlarmBackupManager.decodeFromJson(raw).getOrThrow()
+                repository.restoreBackupSnapshot(snapshot).getOrThrow()
+                val msg = "Data dipulihkan (${snapshot.alarms.size} alarm, ${snapshot.sleepSessions.size} sesi tidur, ${snapshot.savedMusic.size} lagu)."
+                _backupStatusMessage.value = msg
+                _events.tryEmit(msg)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val err = e.localizedMessage ?: "Gagal memulihkan file backup."
+                _backupStatusMessage.value = err
+                _events.tryEmit(err)
+            } finally {
+                _backupBusy.value = false
+            }
+        }
+    }
+
+    fun uploadBackupToWebhook(webhookUrl: String) {
+        val cleanUrl = webhookUrl.trim()
+        if (!cleanUrl.startsWith("https://")) {
+            _events.tryEmit("URL webhook harus diawali https://")
+            return
+        }
+        viewModelScope.launch {
+            _backupBusy.value = true
+            _backupStatusMessage.value = null
+            try {
+                repository.savePreferences(preferencesState.value.copy(backupWebhookUrl = cleanUrl.take(400)))
+                val snapshot = repository.exportBackupSnapshot().getOrThrow()
+                val json = AlarmBackupManager.encodeToJson(snapshot)
+                val fileName = AlarmBackupManager.suggestedFileName()
+                val resultMsg = AlarmBackupManager.uploadToWebhook(cleanUrl, fileName, json).getOrThrow()
+                _backupStatusMessage.value = resultMsg
+                _events.tryEmit(resultMsg)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val err = e.localizedMessage ?: "Gagal mengirim backup ke webhook."
+                _backupStatusMessage.value = err
+                _events.tryEmit(err)
+            } finally {
+                _backupBusy.value = false
+            }
+        }
+    }
+
     // --- Preferences ---
 
     fun updatePreferences(
@@ -417,19 +579,40 @@ class FajarViewModel(
         speechPitch: Double,
         targetSleepMinutes: Int,
         displayName: String,
-        updateSource: String = preferencesState.value.updateSource
+        updateSource: String = preferencesState.value.updateSource,
+        bedtimeReminderEnabled: Boolean = preferencesState.value.bedtimeReminderEnabled,
+        weatherCity: String = preferencesState.value.weatherCity,
+        morningRoutine: String = preferencesState.value.morningRoutine,
+        backupWebhookUrl: String = preferencesState.value.backupWebhookUrl
     ) {
         viewModelScope.launch {
             val current = preferencesState.value
+            val cleanCity = weatherCity.trim().ifEmpty { "Jakarta" }.take(60)
             val updated = current.copy(
                 speechRate = speechRate.coerceIn(0.5, 1.8),
                 speechPitch = speechPitch.coerceIn(0.5, 1.8),
                 targetSleepMinutes = targetSleepMinutes.coerceIn(240, 720),
                 displayName = displayName.trim().take(80),
-                updateSource = updateSource.trim().take(240)
+                updateSource = updateSource.trim().take(240),
+                bedtimeReminderEnabled = bedtimeReminderEnabled,
+                weatherCity = cleanCity,
+                morningRoutine = morningRoutine.trim().take(300),
+                backupWebhookUrl = backupWebhookUrl.trim().take(400)
             )
             repository.savePreferences(updated)
-                .onSuccess { _events.tryEmit("Pengaturan disimpan.") }
+                .onSuccess {
+                    val alarms = (alarmsState.value as? UiState.Success)?.data.orEmpty()
+                    alarmScheduler.scheduleBedtimeReminder(
+                        alarms = alarms,
+                        targetSleepMinutes = updated.targetSleepMinutes,
+                        enabled = updated.bedtimeReminderEnabled
+                    )
+                    if (cleanCity != lastFetchedWeatherCity) {
+                        lastFetchedWeatherCity = cleanCity
+                        refreshWeather(cleanCity, silent = true)
+                    }
+                    _events.tryEmit("Pengaturan disimpan.")
+                }
                 .onFailure { err -> _events.tryEmit(err.localizedMessage ?: "Gagal menyimpan pengaturan.") }
         }
     }
@@ -539,12 +722,16 @@ class FajarViewModel(
                 val userName = preferencesState.value.displayName
 
                 val persona = _selectedPersona.value
+                val weatherText = (_weatherState.value as? UiState.Success)?.data?.shortLabel()
+                val routineText = preferencesState.value.morningRoutine.takeIf { it.isNotBlank() }
                 val briefing = aiRepository.generateMorningBriefing(
                     userName = userName,
                     currentTimeText = timeFmt.format(Date()),
                     nextAlarmText = nextAlarm,
                     lastSleepSummary = lastSleep,
-                    persona = persona
+                    persona = persona,
+                    weatherText = weatherText,
+                    routineText = routineText
                 )
                 _briefingState.value = UiState.Success(briefing)
                 if (autoSpeak && briefing.spokenScript.isNotBlank()) {
@@ -619,7 +806,8 @@ class FajarViewModel(
             .minByOrNull { alarmScheduler.nextTriggerMillis(it.hour, it.minute, it.repeatDays) }
 
     override fun onCleared() {
-        alarmScheduler.stopTonePreview()
+        alarmScheduler.stopRingingTone()
+        ambientSoundEngine.stop()
         voiceEngine.stop()
         super.onCleared()
     }

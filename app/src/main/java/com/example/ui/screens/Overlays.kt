@@ -101,11 +101,16 @@ import androidx.core.content.ContextCompat
 import java.security.MessageDigest
 import com.example.BuildConfig
 import com.example.R
+import com.example.alarm.AlarmConstants
 import com.example.alarm.VoiceEngineStatus
 import com.example.catatan.CatatanNoticeActivity
 import com.example.data.ActiveRingingAlarm
+import com.example.data.AlarmBackupManager
 import com.example.data.UserPreferences
 import com.example.data.VoicePersona
+import com.example.data.WakeChallenge
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import com.example.update.AppUpdateInfo
 import com.example.update.AppUpdateState
 import com.example.update.FajarAppUpdater
@@ -130,7 +135,16 @@ fun AlarmRingingOverlay(
     onDismiss: () -> Unit,
     onReplayGreeting: () -> Unit
 ) {
-    BackHandler { onDismiss() }
+    val challenge = remember(alarm.challengeType) { WakeChallenge.fromKey(alarm.challengeType) }
+    val requiresChallenge = challenge != WakeChallenge.NONE
+    val remainingSnooze = (alarm.maxSnoozeCount - alarm.snoozeUsedCount).coerceAtLeast(0)
+    val nextSnoozeMinutes = AlarmConstants.snoozeMinutesForAttempt(alarm.snoozeUsedCount)
+
+    BackHandler(enabled = true) {
+        if (!requiresChallenge) {
+            onDismiss()
+        }
+    }
 
     val persona = remember(alarm.voiceStyle) { VoicePersona.fromKey(alarm.voiceStyle) }
     val personaColor = when (persona) {
@@ -169,10 +183,12 @@ fun AlarmRingingOverlay(
                 )
             )
             .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(horizontal = 24.dp, vertical = 28.dp)
+            .padding(horizontal = 24.dp, vertical = 20.dp)
     ) {
         Column(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
@@ -182,22 +198,30 @@ fun AlarmRingingOverlay(
                     icon = Icons.Outlined.GraphicEq,
                     tint = personaColor
                 )
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = "%02d:%02d".format(alarm.hour, alarm.minute),
                     style = MaterialTheme.typography.displayLarge.copy(
-                        fontSize = 68.sp,
-                        lineHeight = 72.sp
+                        fontSize = 62.sp,
+                        lineHeight = 66.sp
                     ),
                     color = MaterialTheme.colorScheme.onBackground
                 )
+                if (alarm.fadeInEnabled) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Volume bertahap aktif",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SerenityBlue
+                    )
+                }
             }
 
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(210.dp)
+                        .size(if (requiresChallenge) 132.dp else 200.dp)
                         .scale(scale)
                 ) {
                     FajarAsyncArtwork(
@@ -208,7 +232,7 @@ fun AlarmRingingOverlay(
                             .clip(CircleShape)
                     )
                 }
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(12.dp))
                 Text(
                     text = alarm.greetingText.ifBlank {
                         "Selamat pagi, saatnya bangun dengan tenang."
@@ -217,7 +241,7 @@ fun AlarmRingingOverlay(
                     color = WarmGold,
                     textAlign = TextAlign.Center
                 )
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = onReplayGreeting,
                     shape = RoundedCornerShape(14.dp),
@@ -231,38 +255,63 @@ fun AlarmRingingOverlay(
 
             Column(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp)
             ) {
-                Button(
-                    onClick = onDismiss,
-                    shape = RoundedCornerShape(18.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = DawnAmber,
-                        contentColor = InkMidnight
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp)
-                        .testTag("dismiss_alarm_button")
-                ) {
-                    Icon(Icons.Rounded.AlarmOff, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        "Bangun & Matikan",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                if (requiresChallenge) {
+                    WakeChallengePanel(
+                        challenge = challenge,
+                        alarmId = alarm.alarmId,
+                        onCompleted = onDismiss
                     )
+                } else {
+                    Button(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(18.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = DawnAmber,
+                            contentColor = InkMidnight
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp)
+                            .testTag("dismiss_alarm_button")
+                    ) {
+                        Icon(Icons.Rounded.AlarmOff, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            "Bangun & Matikan",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                        )
+                    }
                 }
-                OutlinedButton(
-                    onClick = onSnooze,
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                        .testTag("snooze_alarm_button")
-                ) {
-                    Icon(Icons.Rounded.Snooze, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Tunda 5 Menit")
+
+                if (remainingSnooze > 0) {
+                    OutlinedButton(
+                        onClick = onSnooze,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("snooze_alarm_button")
+                    ) {
+                        Icon(Icons.Rounded.Snooze, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Tunda $nextSnoozeMinutes Menit (sisa ${remainingSnooze}×)")
+                    }
+                } else {
+                    Text(
+                        text = if (alarm.maxSnoozeCount == 0) {
+                            "Snooze dinonaktifkan untuk alarm ini."
+                        } else {
+                            "Batas tunda (snooze) telah habis."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AlertRose,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         }
@@ -275,14 +324,19 @@ fun SettingsSheet(
     preferences: UserPreferences,
     voiceStatus: VoiceEngineStatus,
     updateState: AppUpdateState,
+    backupBusy: Boolean,
+    backupStatusMessage: String?,
     onDismiss: () -> Unit,
-    onSave: (Double, Double, Int, String, String) -> Unit,
+    onSave: (Double, Double, Int, String, String, Boolean, String, String, String) -> Unit,
     onTestVoice: (String, Double, Double) -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onCheckUpdate: (String) -> Unit,
     onDownloadUpdate: (AppUpdateInfo) -> Unit,
     onCancelDownload: () -> Unit,
-    onInstallUpdate: () -> Unit
+    onInstallUpdate: () -> Unit,
+    onExportBackup: () -> Unit,
+    onRestoreBackup: () -> Unit,
+    onUploadBackupWebhook: (String) -> Unit
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -292,6 +346,18 @@ fun SettingsSheet(
     var targetHours by remember(preferences) { mutableIntStateOf((preferences.targetSleepMinutes / 60).coerceIn(4, 12)) }
     var updateSource by remember(preferences.updateSource) {
         mutableStateOf(FajarAppUpdater.effectiveUpdateSource(preferences.updateSource))
+    }
+    var bedtimeReminderEnabled by remember(preferences.bedtimeReminderEnabled) {
+        mutableStateOf(preferences.bedtimeReminderEnabled)
+    }
+    var weatherCity by remember(preferences.weatherCity) {
+        mutableStateOf(preferences.weatherCity.ifBlank { "Jakarta" })
+    }
+    var morningRoutine by remember(preferences.morningRoutine) {
+        mutableStateOf(preferences.morningRoutine)
+    }
+    var backupWebhookUrl by remember(preferences.backupWebhookUrl) {
+        mutableStateOf(preferences.backupWebhookUrl)
     }
     var showDeveloperLockDialog by remember { mutableStateOf(false) }
 
@@ -410,7 +476,78 @@ fun SettingsSheet(
                     steps = 7,
                     colors = SliderDefaults.colors(thumbColor = SerenityBlue, activeTrackColor = SerenityBlue)
                 )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Pengingat Jam Tidur",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Notifikasi $targetHours jam sebelum alarm aktif berikutnya",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = bedtimeReminderEnabled,
+                        onCheckedChange = { bedtimeReminderEnabled = it },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = InkMidnight,
+                            checkedTrackColor = SerenityBlue
+                        ),
+                        modifier = Modifier.testTag("settings_bedtime_reminder_switch")
+                    )
+                }
             }
+
+            DuskGlassCard {
+                Text(
+                    text = "Konteks Sapaan Pagi",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = weatherCity,
+                    onValueChange = { if (it.length <= 60) weatherCity = it },
+                    label = { Text("Kota Cuaca (tanpa GPS)") },
+                    placeholder = { Text("Contoh: Bandung, Surabaya, Jakarta") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_weather_city_input")
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = morningRoutine,
+                    onValueChange = { if (it.length <= 300) morningRoutine = it },
+                    label = { Text("Rutinitas / Agenda Pagi (Opsional)") },
+                    placeholder = { Text("Contoh: Minum air, olahraga 20 mnt, rapat jam 08:30") },
+                    minLines = 2,
+                    maxLines = 3,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_morning_routine_input")
+                )
+            }
+
+            SettingsBackupCard(
+                webhookUrl = backupWebhookUrl,
+                isBusy = backupBusy,
+                statusMessage = backupStatusMessage,
+                onWebhookUrlChange = { backupWebhookUrl = it },
+                onExportToFileOrDrive = onExportBackup,
+                onRestoreFromFileOrDrive = onRestoreBackup,
+                onUploadManualWebhook = { onUploadBackupWebhook(backupWebhookUrl) }
+            )
 
             DuskGlassCard {
                 Row(
@@ -735,7 +872,17 @@ fun SettingsSheet(
 
             Button(
                 onClick = {
-                    onSave(speechRate, speechPitch, targetHours * 60, displayName, updateSource)
+                    onSave(
+                        speechRate,
+                        speechPitch,
+                        targetHours * 60,
+                        displayName,
+                        updateSource,
+                        bedtimeReminderEnabled,
+                        weatherCity,
+                        morningRoutine,
+                        backupWebhookUrl
+                    )
                     onDismiss()
                 },
                 shape = RoundedCornerShape(16.dp),
