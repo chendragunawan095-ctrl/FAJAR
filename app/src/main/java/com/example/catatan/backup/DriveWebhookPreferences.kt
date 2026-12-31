@@ -55,7 +55,7 @@ object DriveWebhookPreferences {
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     fun defaultWebhookUrl(): String =
-        "".trim()
+        BuildConfig.DEFAULT_DRIVE_WEBHOOK_URL.trim()
             .takeIf { DriveWebhookConfig.isValidWebhookUrl(it) }
             .orEmpty()
 

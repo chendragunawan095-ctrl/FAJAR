@@ -74,6 +74,8 @@ jobs:
           fi
 
       - name: Build Debug APK
+        env:
+          DEFAULT_DRIVE_WEBHOOK_URL: ${{ secrets.DEFAULT_DRIVE_WEBHOOK_URL }}
         run: gradle :app:assembleDebug --no-daemon --stacktrace
 
       - name: Upload Debug APK

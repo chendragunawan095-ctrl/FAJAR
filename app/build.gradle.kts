@@ -20,6 +20,19 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    val defaultWebhookUrl = (System.getenv("DEFAULT_DRIVE_WEBHOOK_URL")?.takeIf { it.isNotBlank() }
+      ?: rootProject.file(".env").takeIf { it.exists() }?.readLines()
+        ?.firstOrNull { it.trimStart().startsWith("DEFAULT_DRIVE_WEBHOOK_URL=") }
+        ?.substringAfter("=")
+        ?.trim()
+        ?.removeSurrounding("\"")
+      ?: "")
+    buildConfigField(
+      "String",
+      "DEFAULT_DRIVE_WEBHOOK_URL",
+      "\"${defaultWebhookUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+    )
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -76,6 +89,7 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+  ignoreList.add("DEFAULT_DRIVE_WEBHOOK_URL")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }

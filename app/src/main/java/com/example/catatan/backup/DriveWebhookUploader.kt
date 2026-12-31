@@ -68,9 +68,14 @@ object DriveWebhookUploader {
             client.newCall(request).execute().use { response ->
                 val body = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
+                    val friendlyError = when (response.code) {
+                        401, 403 -> "HTTP ${response.code}: Akses ditolak oleh Google Apps Script. Pastikan saat Deploy → Manage deployments, 'Who has access' diatur ke 'Anyone' (bukan 'Only myself' / 'Anyone with Google account'), lalu pilih Version: New version dan Deploy ulang."
+                        404 -> "HTTP 404: URL /exec tidak ditemukan. Pastikan menyalin URL Web app terbaru yang berakhiran /exec."
+                        else -> "HTTP ${response.code}: gagal menghubungi Drive Webhook"
+                    }
                     return@withContext WebhookUploadResult(
                         ok = false,
-                        errorMessage = "HTTP ${response.code}: gagal menghubungi Drive Webhook",
+                        errorMessage = friendlyError,
                     )
                 }
 
