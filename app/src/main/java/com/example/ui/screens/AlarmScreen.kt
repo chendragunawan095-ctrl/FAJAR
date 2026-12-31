@@ -1,0 +1,746 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Alarm
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TimePickerDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.data.AlarmRecord
+import com.example.data.AlarmTone
+import com.example.data.UiState
+import com.example.data.VoicePersona
+import com.example.ui.components.DuskGlassCard
+import com.example.ui.components.EmptyStatePanel
+import com.example.ui.components.PillBadge
+import com.example.ui.components.SectionHeader
+import com.example.ui.theme.AlertRose
+import com.example.ui.theme.CalmSage
+import com.example.ui.theme.DawnAmber
+import com.example.ui.theme.ElevatedDusk
+import com.example.ui.theme.HairlineDusk
+import com.example.ui.theme.InkMidnight
+import com.example.ui.theme.MistyLavender
+import com.example.ui.theme.NightIndigo
+import com.example.ui.theme.SerenityBlue
+import com.example.ui.theme.WarmGold
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.ui.graphics.Color
+
+@Composable
+fun AlarmScreen(
+    alarmsState: UiState<List<AlarmRecord>>,
+    isGeneratingGreeting: Boolean,
+    getCountdown: (AlarmRecord) -> String,
+    onSaveAlarm: (AlarmRecord) -> Unit,
+    onToggleAlarm: (AlarmRecord, Boolean) -> Unit,
+    onDeleteAlarm: (AlarmRecord) -> Unit,
+    onTestAlarm: (AlarmRecord) -> Unit,
+    onPreviewTone: (AlarmTone) -> Unit,
+    onStopTonePreview: () -> Unit,
+    onSpeakSample: (String, VoicePersona) -> Unit,
+    onGenerateGreeting: (VoicePersona, String, Int, Int, (String) -> Unit) -> Unit,
+    contentPadding: PaddingValues
+) {
+    var editingAlarm by remember { mutableStateOf<AlarmRecord?>(null) }
+    var showEditor by remember { mutableStateOf(false) }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 18.dp,
+                end = 18.dp,
+                top = contentPadding.calculateTopPadding() + 14.dp,
+                bottom = contentPadding.calculateBottomPadding() + 92.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item {
+                Text(
+                    text = "Alarm Pintar",
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Bangun lembut dengan sapaan suara bahasa Indonesia & nada pilihan.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            when (alarmsState) {
+                is UiState.Loading -> {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 48.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(color = DawnAmber)
+                        }
+                    }
+                }
+
+                is UiState.Error -> {
+                    item {
+                        DuskGlassCard(borderColor = AlertRose.copy(alpha = 0.5f)) {
+                            Text(
+                                text = alarmsState.message,
+                                color = AlertRose,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                }
+
+                is UiState.Idle -> Unit
+
+                is UiState.Success -> {
+                    val alarms = alarmsState.data
+                    if (alarms.isEmpty()) {
+                        item {
+                            EmptyStatePanel(
+                                icon = Icons.Outlined.Alarm,
+                                title = "Belum Ada Alarm",
+                                description = "Buat alarm pertama Anda dengan sapaan suara bahasa Indonesia agar bangun lebih nyaman.",
+                                action = {
+                                    Button(
+                                        onClick = {
+                                            editingAlarm = null
+                                            showEditor = true
+                                        },
+                                        shape = RoundedCornerShape(16.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = DawnAmber,
+                                            contentColor = InkMidnight
+                                        ),
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("empty_add_alarm_button")
+                                    ) {
+                                        Icon(Icons.Rounded.Add, contentDescription = null)
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Tambah Alarm")
+                                    }
+                                }
+                            )
+                        }
+                    } else {
+                        items(alarms, key = { it.id }) { alarm ->
+                            AlarmItemCard(
+                                alarm = alarm,
+                                countdown = if (alarm.enabled) getCountdown(alarm) else "Nonaktif",
+                                onToggle = { checked -> onToggleAlarm(alarm, checked) },
+                                onEdit = {
+                                    editingAlarm = alarm
+                                    showEditor = true
+                                },
+                                onTest = { onTestAlarm(alarm) },
+                                onDelete = { onDeleteAlarm(alarm) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        FloatingActionButton(
+            onClick = {
+                editingAlarm = null
+                showEditor = true
+            },
+            containerColor = DawnAmber,
+            contentColor = InkMidnight,
+            shape = CircleShape,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(
+                    end = 20.dp,
+                    bottom = contentPadding.calculateBottomPadding() + 18.dp
+                )
+                .testTag("add_alarm_fab")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Add,
+                contentDescription = "Tambah alarm baru"
+            )
+        }
+    }
+
+    if (showEditor) {
+        AlarmEditorSheet(
+            initial = editingAlarm,
+            isGeneratingGreeting = isGeneratingGreeting,
+            onDismiss = {
+                onStopTonePreview()
+                showEditor = false
+            },
+            onSave = { updated ->
+                onStopTonePreview()
+                onSaveAlarm(updated)
+                showEditor = false
+            },
+            onPreviewTone = onPreviewTone,
+            onSpeakSample = onSpeakSample,
+            onGenerateGreeting = onGenerateGreeting
+        )
+    }
+}
+
+private fun personaAccent(persona: VoicePersona): Color = when (persona) {
+    VoicePersona.LEMBUT -> WarmGold
+    VoicePersona.TEGAS -> AlertRose
+    VoicePersona.LUCU -> CalmSage
+    VoicePersona.ABSURD -> MistyLavender
+}
+
+@Composable
+private fun AlarmItemCard(
+    alarm: AlarmRecord,
+    countdown: String,
+    onToggle: (Boolean) -> Unit,
+    onEdit: () -> Unit,
+    onTest: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val activeAlpha = if (alarm.enabled) 1f else 0.62f
+    DuskGlassCard(
+        borderColor = if (alarm.enabled) DawnAmber.copy(alpha = 0.4f) else HairlineDusk.copy(alpha = 0.5f)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = alarm.formattedTime(),
+                    style = MaterialTheme.typography.displayMedium,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = activeAlpha)
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "${alarm.label} · ${alarm.repeatSummary()}",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = activeAlpha)
+                )
+            }
+            Switch(
+                checked = alarm.enabled,
+                onCheckedChange = onToggle,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = InkMidnight,
+                    checkedTrackColor = DawnAmber,
+                    uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    uncheckedTrackColor = NightIndigo
+                ),
+                modifier = Modifier.testTag("alarm_toggle_${alarm.id}")
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PillBadge(
+                label = countdown,
+                icon = Icons.Outlined.NotificationsActive,
+                tint = if (alarm.enabled) WarmGold else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (alarm.speakGreeting) {
+                val persona = VoicePersona.fromKey(alarm.voiceStyle)
+                PillBadge(
+                    label = persona.displayName,
+                    icon = Icons.Outlined.GraphicEq,
+                    tint = personaAccent(persona)
+                )
+            }
+            PillBadge(
+                label = AlarmTone.fromKey(alarm.toneKey).displayName,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                containerColor = ElevatedDusk
+            )
+        }
+
+        if (alarm.speakGreeting && alarm.greetingText.isNotBlank()) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = "\"${alarm.greetingText}\"",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedButton(
+                onClick = onTest,
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("alarm_test_${alarm.id}")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Uji")
+            }
+            Spacer(modifier = Modifier.width(4.dp))
+            IconButton(
+                onClick = onEdit,
+                modifier = Modifier.testTag("alarm_edit_${alarm.id}")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Edit,
+                    contentDescription = "Ubah alarm",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier.testTag("alarm_delete_${alarm.id}")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Delete,
+                    contentDescription = "Hapus alarm",
+                    tint = AlertRose.copy(alpha = 0.85f)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AlarmEditorSheet(
+    initial: AlarmRecord?,
+    isGeneratingGreeting: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (AlarmRecord) -> Unit,
+    onPreviewTone: (AlarmTone) -> Unit,
+    onSpeakSample: (String, VoicePersona) -> Unit,
+    onGenerateGreeting: (VoicePersona, String, Int, Int, (String) -> Unit) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val timePickerState = rememberTimePickerState(
+        initialHour = initial?.hour ?: 6,
+        initialMinute = initial?.minute ?: 0,
+        is24Hour = true
+    )
+
+    var label by remember(initial) { mutableStateOf(initial?.label ?: "Bangun Pagi") }
+    var repeatDays by remember(initial) { mutableStateOf(initial?.repeatDays?.toSet() ?: setOf(1, 2, 3, 4, 5)) }
+    var speakGreeting by remember(initial) { mutableStateOf(initial?.speakGreeting ?: true) }
+    var selectedPersona by remember(initial) {
+        mutableStateOf(VoicePersona.fromKey(initial?.voiceStyle))
+    }
+    var presetIndex by remember(initial) { mutableStateOf(0) }
+    var greetingText by remember(initial) {
+        val persona = VoicePersona.fromKey(initial?.voiceStyle)
+        mutableStateOf(
+            initial?.greetingText?.ifBlank { persona.presets.first() } ?: persona.presets.first()
+        )
+    }
+    var selectedTone by remember(initial) {
+        mutableStateOf(AlarmTone.fromKey(initial?.toneKey))
+    }
+
+    val dayChoices = listOf(
+        1 to "Sen",
+        2 to "Sel",
+        3 to "Rab",
+        4 to "Kam",
+        5 to "Jum",
+        6 to "Sab",
+        7 to "Min"
+    )
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text(
+                text = if (initial == null) "Alarm Baru" else "Ubah Alarm",
+                style = MaterialTheme.typography.headlineMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                TimePicker(
+                    state = timePickerState,
+                    colors = TimePickerDefaults.colors(
+                        selectorColor = DawnAmber,
+                        timeSelectorSelectedContainerColor = DawnAmber.copy(alpha = 0.22f),
+                        timeSelectorSelectedContentColor = WarmGold,
+                        timeSelectorUnselectedContainerColor = ElevatedDusk,
+                        clockDialColor = ElevatedDusk,
+                        clockDialSelectedContentColor = InkMidnight
+                    )
+                )
+            }
+
+            OutlinedTextField(
+                value = label,
+                onValueChange = { if (it.length <= 60) label = it },
+                label = { Text("Label Alarm") },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("alarm_label_input")
+            )
+
+            SectionHeader(title = "Ulangi Hari")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                dayChoices.forEach { (dayNum, dayLabel) ->
+                    val selected = dayNum in repeatDays
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(if (selected) DawnAmber else ElevatedDusk)
+                            .clickable {
+                                repeatDays = if (selected) repeatDays - dayNum else repeatDays + dayNum
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = dayLabel.take(2),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = if (selected) InkMidnight else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            SectionHeader(title = "Nada Alarm")
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AlarmTone.entries.forEach { tone ->
+                    val selected = tone == selectedTone
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (selected) DawnAmber.copy(alpha = 0.2f) else ElevatedDusk,
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) DawnAmber else HairlineDusk.copy(alpha = 0.5f)
+                        ),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .clickable {
+                                selectedTone = tone
+                                onPreviewTone(tone)
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.VolumeUp,
+                                contentDescription = null,
+                                tint = if (selected) WarmGold else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = tone.displayName,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (selected) WarmGold else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+
+            DuskGlassCard(containerColor = ElevatedDusk.copy(alpha = 0.65f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Sapaan Suara Indonesia",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Dibacakan otomatis saat alarm berbunyi",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = speakGreeting,
+                        onCheckedChange = { speakGreeting = it },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = InkMidnight,
+                            checkedTrackColor = DawnAmber
+                        )
+                    )
+                }
+                if (speakGreeting) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "Gaya Bicara Alarm",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        VoicePersona.entries.forEach { persona ->
+                            val selected = persona == selectedPersona
+                            val accent = personaAccent(persona)
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (selected) accent.copy(alpha = 0.22f) else NightIndigo.copy(alpha = 0.7f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) accent else HairlineDusk.copy(alpha = 0.55f)
+                                ),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .clickable {
+                                        selectedPersona = persona
+                                        presetIndex = 0
+                                        val nextLine = persona.presets.first()
+                                        greetingText = nextLine
+                                        onSpeakSample(nextLine, persona)
+                                    }
+                                    .testTag("alarm_persona_${persona.key}")
+                            ) {
+                                Column(
+                                    verticalArrangement = Arrangement.Center,
+                                    modifier = Modifier.padding(horizontal = 14.dp)
+                                ) {
+                                    Text(
+                                        text = persona.displayName,
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = if (selected) accent else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = persona.subtitle,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = greetingText,
+                        onValueChange = { if (it.length <= 400) greetingText = it },
+                        label = { Text("Teks Yang Diucapkan (${selectedPersona.displayName})") },
+                        minLines = 2,
+                        maxLines = 4,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("alarm_greeting_input")
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { onSpeakSample(greetingText, selectedPersona) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("alarm_speak_sample_button")
+                        ) {
+                            Icon(Icons.Outlined.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Dengarkan")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                presetIndex = (presetIndex + 1) % selectedPersona.presets.size
+                                val nextLine = selectedPersona.presets[presetIndex]
+                                greetingText = nextLine
+                                onSpeakSample(nextLine, selectedPersona)
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("alarm_shuffle_greeting_button")
+                        ) {
+                            Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Acak")
+                        }
+                        Button(
+                            onClick = {
+                                onGenerateGreeting(
+                                    selectedPersona,
+                                    label.ifBlank { "Bangun Pagi" },
+                                    timePickerState.hour,
+                                    timePickerState.minute
+                                ) { generated ->
+                                    greetingText = generated
+                                }
+                            },
+                            enabled = !isGeneratingGreeting,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = personaAccent(selectedPersona),
+                                contentColor = InkMidnight
+                            ),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("alarm_ai_greeting_button")
+                        ) {
+                            if (isGeneratingGreeting) {
+                                CircularProgressIndicator(
+                                    color = InkMidnight,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            } else {
+                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (isGeneratingGreeting) "Membuat..." else "Buat AI")
+                        }
+                    }
+                }
+            }
+
+            Button(
+                onClick = {
+                    val record = AlarmRecord(
+                        id = initial?.id.orEmpty(),
+                        userId = initial?.userId.orEmpty(),
+                        label = label.trim().ifEmpty { "Bangun Pagi" },
+                        hour = timePickerState.hour,
+                        minute = timePickerState.minute,
+                        enabled = initial?.enabled ?: true,
+                        repeatDays = repeatDays.sorted(),
+                        speakGreeting = speakGreeting,
+                        greetingText = greetingText.trim(),
+                        toneKey = selectedTone.key,
+                        voiceStyle = selectedPersona.key
+                    )
+                    onSave(record)
+                },
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = DawnAmber,
+                    contentColor = InkMidnight
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .testTag("save_alarm_button")
+            ) {
+                Text(
+                    text = if (initial == null) "Simpan Alarm" else "Perbarui Alarm",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                )
+            }
+        }
+    }
+}

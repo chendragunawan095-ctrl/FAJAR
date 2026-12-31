@@ -1,0 +1,93 @@
+{
+  "entities": {
+    "AlarmRecord": {
+      "title": "AlarmRecord",
+      "description": "Jadwal alarm pintar dengan dukungan sapaan suara bahasa Indonesia.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "UID pemilik alarm." },
+        "label": { "type": "string", "description": "Nama atau label alarm (1-60 karakter)." },
+        "hour": { "type": "integer", "description": "Jam alarm (0-23)." },
+        "minute": { "type": "integer", "description": "Menit alarm (0-59)." },
+        "enabled": { "type": "boolean", "description": "Status aktif atau nonaktif." },
+        "repeatDays": { "type": "array", "description": "Daftar hari pengulangan (1=Senin..7=Minggu, maks 7)." },
+        "speakGreeting": { "type": "boolean", "description": "Aktifkan sapaan suara bahasa Indonesia." },
+        "greetingText": { "type": "string", "description": "Teks sapaan pagi untuk dibacakan TTS (0-400 karakter)." },
+        "toneKey": { "type": "string", "enum": ["fajar_lembut", "embun_pagi", "kicau_alam", "melodi_senja", "nada_klasik"] },
+        "voiceStyle": { "type": "string", "enum": ["lembut", "tegas", "lucu", "absurd"], "description": "Gaya bicara alarm suara bahasa Indonesia." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "label", "hour", "minute", "enabled", "repeatDays", "speakGreeting", "greetingText", "toneKey", "createdAt", "updatedAt"]
+    },
+    "SleepSession": {
+      "title": "SleepSession",
+      "description": "Catatan sesi pelacakan tidur pengguna.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "UID pemilik catatan tidur." },
+        "bedtimeMillis": { "type": "integer", "description": "Epoch milidetik waktu mulai tidur." },
+        "wakeTimeMillis": { "type": "integer", "description": "Epoch milidetik waktu bangun." },
+        "durationMinutes": { "type": "integer", "description": "Durasi tidur dalam menit (1-1440)." },
+        "quality": { "type": "integer", "description": "Skor kualitas tidur (1-5)." },
+        "mood": { "type": "string", "enum": ["segar", "tenang", "biasa", "lelah"] },
+        "note": { "type": "string", "description": "Catatan singkat tidur (0-300 karakter)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "bedtimeMillis", "wakeTimeMillis", "durationMinutes", "quality", "mood", "createdAt", "updatedAt"]
+    },
+    "SavedMusicTrack": {
+      "title": "SavedMusicTrack",
+      "description": "Rekomendasi musik AI yang disimpan sebagai favorit pengguna.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "UID pemilik lagu favorit." },
+        "title": { "type": "string", "description": "Judul lagu (1-120 karakter)." },
+        "artist": { "type": "string", "description": "Nama musisi (1-120 karakter)." },
+        "genre": { "type": "string", "description": "Genre musik (1-60 karakter)." },
+        "mood": { "type": "string", "description": "Suasana lagu (1-60 karakter)." },
+        "bpm": { "type": "integer", "description": "Estimasi tempo BPM (30-220)." },
+        "reason": { "type": "string", "description": "Alasan rekomendasi musik (0-350 karakter)." },
+        "searchQuery": { "type": "string", "description": "Kueri pencarian lagu (1-160 karakter)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "title", "artist", "genre", "mood", "bpm", "reason", "searchQuery", "createdAt", "updatedAt"]
+    },
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Preferensi suara TTS Indonesia, target tidur, dan sesi tidur aktif.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "UID pemilik preferensi." },
+        "speechRate": { "type": "number", "description": "Kecepatan baca TTS (0.5-1.8)." },
+        "speechPitch": { "type": "number", "description": "Nada suara TTS (0.5-1.8)." },
+        "targetSleepMinutes": { "type": "integer", "description": "Target tidur harian dalam menit (240-720)." },
+        "displayName": { "type": "string", "description": "Nama panggilan pengguna (0-80 karakter)." },
+        "activeSleepStartMillis": { "type": "integer", "description": "0 jika tidak sedang melacak tidur, atau epoch ms saat mulai tidur." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "speechRate", "speechPitch", "targetSleepMinutes", "displayName", "activeSleepStartMillis", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/alarms/{alarmId}": {
+      "schema": { "$ref": "#/entities/AlarmRecord" },
+      "description": "Daftar alarm pintar milik pengguna."
+    },
+    "/users/{userId}/sleepSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/SleepSession" },
+      "description": "Riwayat pelacakan tidur milik pengguna."
+    },
+    "/users/{userId}/savedMusic/{trackId}": {
+      "schema": { "$ref": "#/entities/SavedMusicTrack" },
+      "description": "Koleksi rekomendasi musik favorit milik pengguna."
+    },
+    "/users/{userId}/preferences/{prefId}": {
+      "schema": { "$ref": "#/entities/UserPreferences" },
+      "description": "Pengaturan suara Indonesia dan target tidur milik pengguna (doc id: settings)."
+    }
+  }
+}

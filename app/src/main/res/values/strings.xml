@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">Fajar</string>
+    <string name="nav_home">Beranda</string>
+    <string name="nav_alarm">Alarm</string>
+    <string name="nav_sleep">Tidur</string>
+    <string name="nav_music">Musik</string>
+    <string name="auth_headline">Selamat Datang di Fajar</string>
+    <string name="auth_subtitle">Bangun lebih tenang bersama sapaan suara bahasa Indonesia, pelacakan tidur, dan kurasi musik personal.</string>
+    <string name="auth_sign_in_google">Masuk dengan Google</string>
+    <string name="auth_feature_voice">Sapaan Suara Indonesia</string>
+    <string name="auth_feature_sleep">Pelacakan Waktu Tidur</string>
+    <string name="auth_feature_music">Rekomendasi Musik AI</string>
+    <string name="error_generic">Terjadi kendala. Silakan coba lagi.</string>
+    <string name="error_ai_timeout">Waktu permintaan AI habis. Silakan coba kembali.</string>
+    <string name="notification_channel_alarm">Alarm Fajar</string>
+    <string name="notification_channel_alarm_desc">Notifikasi alarm pintar dengan sapaan suara bahasa Indonesia</string>
+    <string name="settings_title">Pengaturan &amp; Suara</string>
+    <string name="sign_out">Keluar dari Akun</string>
+</resources>

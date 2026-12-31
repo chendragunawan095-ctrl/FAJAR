@@ -1,0 +1,511 @@
+package com.example.ui
+
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.alarm.AlarmScheduler
+import com.example.alarm.IndonesianVoiceEngine
+import com.example.alarm.VoiceEngineStatus
+import com.example.data.ActiveRingingAlarm
+import com.example.data.AlarmRecord
+import com.example.data.AlarmTone
+import com.example.data.FajarAiRepository
+import com.example.data.FajarRepository
+import com.example.data.MorningBriefing
+import com.example.data.MusicMoodPreset
+import com.example.data.MusicRecommendation
+import com.example.data.SavedMusicTrack
+import com.example.data.SleepInsight
+import com.example.data.SleepMood
+import com.example.data.SleepSession
+import com.example.data.UiState
+import com.example.data.UserPreferences
+import com.example.data.VoicePersona
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private const val TAG = "FajarViewModel"
+
+class FajarViewModel(
+    private val repository: FajarRepository,
+    private val aiRepository: FajarAiRepository,
+    private val alarmScheduler: AlarmScheduler,
+    val voiceEngine: IndonesianVoiceEngine
+) : ViewModel() {
+
+    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val events: SharedFlow<String> = _events.asSharedFlow()
+
+    val voiceStatus: StateFlow<VoiceEngineStatus> = voiceEngine.status
+    val isSpeaking: StateFlow<Boolean> = voiceEngine.isSpeaking
+
+    val alarmsState: StateFlow<UiState<List<AlarmRecord>>> = repository.observeAlarms()
+        .onEach { alarms -> alarmScheduler.syncAlarms(alarms) }
+        .map<List<AlarmRecord>, UiState<List<AlarmRecord>>> { UiState.Success(it) }
+        .catch { error ->
+            val fsError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (fsError == null && error is CancellationException) throw error
+            emit(UiState.Error((fsError ?: error).localizedMessage ?: "Gagal memuat daftar alarm."))
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = UiState.Loading
+        )
+
+    val sleepSessionsState: StateFlow<UiState<List<SleepSession>>> = repository.observeSleepSessions()
+        .map<List<SleepSession>, UiState<List<SleepSession>>> { UiState.Success(it) }
+        .catch { error ->
+            val fsError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (fsError == null && error is CancellationException) throw error
+            emit(UiState.Error((fsError ?: error).localizedMessage ?: "Gagal memuat catatan tidur."))
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = UiState.Loading
+        )
+
+    val savedMusicState: StateFlow<UiState<List<SavedMusicTrack>>> = repository.observeSavedMusic()
+        .map<List<SavedMusicTrack>, UiState<List<SavedMusicTrack>>> { UiState.Success(it) }
+        .catch { error ->
+            val fsError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (fsError == null && error is CancellationException) throw error
+            emit(UiState.Error((fsError ?: error).localizedMessage ?: "Gagal memuat lagu favorit."))
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = UiState.Loading
+        )
+
+    val preferencesState: StateFlow<UserPreferences> = repository.observePreferences()
+        .catch { error ->
+            val fsError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (fsError == null && error is CancellationException) throw error
+            Log.e(TAG, "Failed to observe preferences", error)
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = UserPreferences()
+        )
+
+    private val _briefingState = MutableStateFlow<UiState<MorningBriefing>>(UiState.Idle)
+    val briefingState: StateFlow<UiState<MorningBriefing>> = _briefingState.asStateFlow()
+
+    private val _musicRecState = MutableStateFlow<UiState<List<MusicRecommendation>>>(UiState.Idle)
+    val musicRecState: StateFlow<UiState<List<MusicRecommendation>>> = _musicRecState.asStateFlow()
+
+    private val _sleepInsightState = MutableStateFlow<UiState<SleepInsight>>(UiState.Idle)
+    val sleepInsightState: StateFlow<UiState<SleepInsight>> = _sleepInsightState.asStateFlow()
+
+    private val _selectedMood = MutableStateFlow(MusicMoodPreset.BANGUN_PAGI)
+    val selectedMood: StateFlow<MusicMoodPreset> = _selectedMood.asStateFlow()
+
+    private val _selectedPersona = MutableStateFlow(VoicePersona.LEMBUT)
+    val selectedPersona: StateFlow<VoicePersona> = _selectedPersona.asStateFlow()
+
+    private val _activeRingingAlarm = MutableStateFlow<ActiveRingingAlarm?>(null)
+    val activeRingingAlarm: StateFlow<ActiveRingingAlarm?> = _activeRingingAlarm.asStateFlow()
+
+    private val _isGeneratingGreeting = MutableStateFlow(false)
+    val isGeneratingGreeting: StateFlow<Boolean> = _isGeneratingGreeting.asStateFlow()
+
+    fun selectMusicMood(mood: MusicMoodPreset) {
+        _selectedMood.value = mood
+    }
+
+    fun selectVoicePersona(persona: VoicePersona) {
+        _selectedPersona.value = persona
+    }
+
+    fun saveAlarm(alarm: AlarmRecord) {
+        viewModelScope.launch {
+            val result = repository.saveAlarm(alarm)
+            result.onSuccess { newId ->
+                val saved = alarm.copy(id = newId)
+                if (saved.enabled) {
+                    alarmScheduler.schedule(saved)
+                    val trigger = alarmScheduler.nextTriggerMillis(saved.hour, saved.minute, saved.repeatDays)
+                    _events.tryEmit("Alarm diatur · ${alarmScheduler.formatCountdown(trigger)}")
+                } else {
+                    alarmScheduler.cancel(newId)
+                    _events.tryEmit("Alarm disimpan.")
+                }
+            }.onFailure { err ->
+                _events.tryEmit(err.localizedMessage ?: "Gagal menyimpan alarm.")
+            }
+        }
+    }
+
+    fun toggleAlarm(alarm: AlarmRecord, enabled: Boolean) {
+        viewModelScope.launch {
+            val result = repository.toggleAlarm(alarm.id, enabled)
+            result.onSuccess {
+                if (enabled) {
+                    alarmScheduler.schedule(alarm.copy(enabled = true))
+                    val trigger = alarmScheduler.nextTriggerMillis(alarm.hour, alarm.minute, alarm.repeatDays)
+                    _events.tryEmit("Alarm aktif · ${alarmScheduler.formatCountdown(trigger)}")
+                } else {
+                    alarmScheduler.cancel(alarm.id)
+                    _events.tryEmit("Alarm dinonaktifkan.")
+                }
+            }.onFailure { err ->
+                _events.tryEmit(err.localizedMessage ?: "Gagal mengubah status alarm.")
+            }
+        }
+    }
+
+    fun deleteAlarm(alarm: AlarmRecord) {
+        viewModelScope.launch {
+            alarmScheduler.cancel(alarm.id)
+            repository.deleteAlarm(alarm.id)
+                .onSuccess { _events.tryEmit("Alarm dihapus.") }
+                .onFailure { err -> _events.tryEmit(err.localizedMessage ?: "Gagal menghapus alarm.") }
+        }
+    }
+
+    fun triggerRingingAlarm(ringing: ActiveRingingAlarm) {
+        _activeRingingAlarm.value = ringing
+        alarmScheduler.playTonePreview(AlarmTone.fromKey(ringing.toneKey))
+        if (ringing.speakGreeting && ringing.greetingText.isNotBlank()) {
+            val persona = VoicePersona.fromKey(ringing.voiceStyle)
+            speakWithPersona(ringing.greetingText, persona)
+        }
+    }
+
+    fun testAlarm(alarm: AlarmRecord) {
+        val persona = VoicePersona.fromKey(alarm.voiceStyle)
+        val text = alarm.greetingText.ifBlank { persona.presets.first() }
+        triggerRingingAlarm(
+            ActiveRingingAlarm(
+                alarmId = alarm.id.ifBlank { "preview" },
+                label = alarm.label,
+                hour = alarm.hour,
+                minute = alarm.minute,
+                speakGreeting = alarm.speakGreeting,
+                greetingText = text,
+                toneKey = alarm.toneKey,
+                voiceStyle = persona.key
+            )
+        )
+    }
+
+    fun snoozeActiveAlarm() {
+        val current = _activeRingingAlarm.value ?: return
+        alarmScheduler.stopTonePreview()
+        voiceEngine.stop()
+        alarmScheduler.scheduleSnooze(
+            alarmId = current.alarmId,
+            label = current.label,
+            hour = current.hour,
+            minute = current.minute,
+            speakGreeting = current.speakGreeting,
+            greetingText = current.greetingText,
+            toneKey = current.toneKey,
+            voiceStyle = current.voiceStyle,
+            snoozeMinutes = 5
+        )
+        _activeRingingAlarm.value = null
+        _events.tryEmit("Alarm ditunda 5 menit.")
+    }
+
+    fun dismissActiveAlarm() {
+        alarmScheduler.stopTonePreview()
+        voiceEngine.stop()
+        _activeRingingAlarm.value = null
+        _events.tryEmit("Selamat beraktivitas hari ini!")
+    }
+
+    fun replayActiveGreeting() {
+        val current = _activeRingingAlarm.value ?: return
+        val persona = VoicePersona.fromKey(current.voiceStyle)
+        val text = current.greetingText.ifBlank { persona.presets.first() }
+        speakWithPersona(text, persona)
+    }
+
+    fun previewTone(tone: AlarmTone) {
+        alarmScheduler.playTonePreview(tone)
+    }
+
+    fun stopTonePreview() {
+        alarmScheduler.stopTonePreview()
+    }
+
+    fun speakText(text: String) {
+        val prefs = preferencesState.value
+        voiceEngine.speak(text, prefs.speechRate.toFloat(), prefs.speechPitch.toFloat())
+    }
+
+    fun speakWithPersona(text: String, persona: VoicePersona) {
+        val prefs = preferencesState.value
+        val rate = (prefs.speechRate.toFloat() * persona.rateFactor).coerceIn(0.6f, 1.55f)
+        val pitch = (prefs.speechPitch.toFloat() * persona.pitchFactor).coerceIn(0.65f, 1.5f)
+        voiceEngine.speak(text, rate, pitch)
+    }
+
+    fun generateAlarmGreetingText(
+        persona: VoicePersona,
+        label: String,
+        hour: Int,
+        minute: Int,
+        onGenerated: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            _isGeneratingGreeting.value = true
+            try {
+                val text = aiRepository.generateAlarmGreeting(persona, label, hour, minute)
+                if (text.isNotBlank()) {
+                    onGenerated(text)
+                    speakWithPersona(text, persona)
+                } else {
+                    _events.tryEmit("AI mengembalikan kalimat kosong, coba lagi.")
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Alarm greeting AI timed out", e)
+                _events.tryEmit("Waktu pembuatan naskah AI habis.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Alarm greeting AI failed", e)
+                _events.tryEmit(e.localizedMessage ?: "Gagal membuat naskah alarm AI.")
+            } finally {
+                _isGeneratingGreeting.value = false
+            }
+        }
+    }
+
+    fun stopSpeaking() {
+        voiceEngine.stop()
+    }
+
+    // --- Sleep Tracking ---
+
+    fun startSleepTracking() {
+        viewModelScope.launch {
+            val current = preferencesState.value
+            val now = System.currentTimeMillis()
+            repository.savePreferences(current.copy(activeSleepStartMillis = now))
+                .onSuccess {
+                    _events.tryEmit("Pelacakan tidur dimulai. Selamat beristirahat.")
+                    speakText("Selamat tidur. Fajar akan menemani istirahat malam Anda.")
+                }
+                .onFailure { err ->
+                    _events.tryEmit(err.localizedMessage ?: "Gagal memulai pelacakan tidur.")
+                }
+        }
+    }
+
+    fun finishSleepTracking(quality: Int, mood: SleepMood, note: String) {
+        viewModelScope.launch {
+            val current = preferencesState.value
+            val start = current.activeSleepStartMillis
+            if (start <= 0L) return@launch
+            val end = System.currentTimeMillis().coerceAtLeast(start + 60_000L)
+            repository.addSleepSession(start, end, quality, mood, note)
+                .onSuccess {
+                    repository.savePreferences(current.copy(activeSleepStartMillis = 0L))
+                    _events.tryEmit("Sesi tidur berhasil disimpan.")
+                }
+                .onFailure { err ->
+                    _events.tryEmit(err.localizedMessage ?: "Gagal menyimpan sesi tidur.")
+                }
+        }
+    }
+
+    fun cancelSleepTracking() {
+        viewModelScope.launch {
+            val current = preferencesState.value
+            repository.savePreferences(current.copy(activeSleepStartMillis = 0L))
+                .onSuccess { _events.tryEmit("Pelacakan tidur dibatalkan.") }
+        }
+    }
+
+    fun addManualSleepSession(
+        bedtimeMillis: Long,
+        wakeTimeMillis: Long,
+        quality: Int,
+        mood: SleepMood,
+        note: String
+    ) {
+        viewModelScope.launch {
+            repository.addSleepSession(bedtimeMillis, wakeTimeMillis, quality, mood, note)
+                .onSuccess { _events.tryEmit("Catatan tidur berhasil ditambahkan.") }
+                .onFailure { err -> _events.tryEmit(err.localizedMessage ?: "Gagal menyimpan catatan tidur.") }
+        }
+    }
+
+    fun deleteSleepSession(session: SleepSession) {
+        viewModelScope.launch {
+            repository.deleteSleepSession(session.id)
+                .onSuccess { _events.tryEmit("Catatan tidur dihapus.") }
+                .onFailure { err -> _events.tryEmit(err.localizedMessage ?: "Gagal menghapus catatan tidur.") }
+        }
+    }
+
+    // --- Saved Music ---
+
+    fun saveFavoriteTrack(track: MusicRecommendation) {
+        viewModelScope.launch {
+            repository.saveMusicTrack(track)
+                .onSuccess { _events.tryEmit("\"${track.title}\" disimpan ke favorit.") }
+                .onFailure { err -> _events.tryEmit(err.localizedMessage ?: "Gagal menyimpan lagu favorit.") }
+        }
+    }
+
+    fun deleteFavoriteTrack(track: SavedMusicTrack) {
+        viewModelScope.launch {
+            repository.deleteSavedMusic(track.id)
+                .onSuccess { _events.tryEmit("Lagu dihapus dari favorit.") }
+                .onFailure { err -> _events.tryEmit(err.localizedMessage ?: "Gagal menghapus lagu favorit.") }
+        }
+    }
+
+    // --- Preferences ---
+
+    fun updatePreferences(
+        speechRate: Double,
+        speechPitch: Double,
+        targetSleepMinutes: Int,
+        displayName: String
+    ) {
+        viewModelScope.launch {
+            val current = preferencesState.value
+            val updated = current.copy(
+                speechRate = speechRate.coerceIn(0.5, 1.8),
+                speechPitch = speechPitch.coerceIn(0.5, 1.8),
+                targetSleepMinutes = targetSleepMinutes.coerceIn(240, 720),
+                displayName = displayName.trim().take(80)
+            )
+            repository.savePreferences(updated)
+                .onSuccess { _events.tryEmit("Pengaturan disimpan.") }
+                .onFailure { err -> _events.tryEmit(err.localizedMessage ?: "Gagal menyimpan pengaturan.") }
+        }
+    }
+
+    // --- AI Features ---
+
+    fun generateMorningBriefing(autoSpeak: Boolean = false) {
+        viewModelScope.launch {
+            _briefingState.value = UiState.Loading
+            try {
+                val timeFmt = SimpleDateFormat("HH:mm", Locale.forLanguageTag("id-ID"))
+                val alarms = (alarmsState.value as? UiState.Success)?.data.orEmpty()
+                val nextAlarm = alarms.filter { it.enabled }
+                    .minByOrNull { alarmScheduler.nextTriggerMillis(it.hour, it.minute, it.repeatDays) }
+                    ?.let { "${it.formattedTime()} (${it.label})" }
+                val lastSleep = (sleepSessionsState.value as? UiState.Success)?.data?.firstOrNull()
+                    ?.let { "durasi ${it.formattedDuration()}, kualitas ${it.quality}/5" }
+                val userName = preferencesState.value.displayName
+
+                val persona = _selectedPersona.value
+                val briefing = aiRepository.generateMorningBriefing(
+                    userName = userName,
+                    currentTimeText = timeFmt.format(Date()),
+                    nextAlarmText = nextAlarm,
+                    lastSleepSummary = lastSleep,
+                    persona = persona
+                )
+                _briefingState.value = UiState.Success(briefing)
+                if (autoSpeak && briefing.spokenScript.isNotBlank()) {
+                    speakWithPersona(briefing.spokenScript, persona)
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Briefing AI timed out", e)
+                _briefingState.value = UiState.Error("Waktu permintaan sapaan AI habis. Silakan coba lagi.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Briefing AI failed", e)
+                _briefingState.value = UiState.Error(e.localizedMessage ?: "Gagal membuat sapaan suara AI.")
+            }
+        }
+    }
+
+    fun generateMusicRecommendations(customNote: String = "") {
+        viewModelScope.launch {
+            _musicRecState.value = UiState.Loading
+            try {
+                val lastSleep = (sleepSessionsState.value as? UiState.Success)?.data?.firstOrNull()
+                val recs = aiRepository.generateMusicRecommendations(
+                    moodLabel = _selectedMood.value.label,
+                    customNote = customNote,
+                    recentSleepMinutes = lastSleep?.durationMinutes
+                )
+                if (recs.isEmpty()) {
+                    _musicRecState.value = UiState.Error("AI tidak mengembalikan rekomendasi lagu. Coba ulangi.")
+                } else {
+                    _musicRecState.value = UiState.Success(recs)
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Music AI timed out", e)
+                _musicRecState.value = UiState.Error("Waktu permintaan rekomendasi musik habis. Silakan coba lagi.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Music AI failed", e)
+                _musicRecState.value = UiState.Error(e.localizedMessage ?: "Gagal memuat rekomendasi musik AI.")
+            }
+        }
+    }
+
+    fun generateSleepInsight() {
+        viewModelScope.launch {
+            _sleepInsightState.value = UiState.Loading
+            try {
+                val sessions = (sleepSessionsState.value as? UiState.Success)?.data.orEmpty()
+                val target = preferencesState.value.targetSleepMinutes
+                val insight = aiRepository.generateSleepInsight(sessions, target)
+                _sleepInsightState.value = UiState.Success(insight)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Sleep insight AI timed out", e)
+                _sleepInsightState.value = UiState.Error("Waktu analisis tidur habis. Silakan coba lagi.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Sleep insight AI failed", e)
+                _sleepInsightState.value = UiState.Error(e.localizedMessage ?: "Gagal menganalisis pola tidur.")
+            }
+        }
+    }
+
+    fun getNextAlarmCountdown(alarm: AlarmRecord): String {
+        val trigger = alarmScheduler.nextTriggerMillis(alarm.hour, alarm.minute, alarm.repeatDays)
+        return alarmScheduler.formatCountdown(trigger)
+    }
+
+    fun findNextEnabledAlarm(alarms: List<AlarmRecord>): AlarmRecord? =
+        alarms.filter { it.enabled }
+            .minByOrNull { alarmScheduler.nextTriggerMillis(it.hour, it.minute, it.repeatDays) }
+
+    override fun onCleared() {
+        alarmScheduler.stopTonePreview()
+        voiceEngine.stop()
+        super.onCleared()
+    }
+}
