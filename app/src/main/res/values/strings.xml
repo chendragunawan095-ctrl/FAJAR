@@ -12,8 +12,8 @@
     <string name="settings_local_storage_note">Data alarm, catatan tidur, dan lagu favorit disimpan lokal di perangkat ini tanpa perlu masuk akun.</string>
     <string name="update_section_title">Pembaruan Aplikasi</string>
     <string name="update_auto_delete_note">File APK yang diunduh akan otomatis terhapus setelah pembaruan selesai dipasang.</string>
-    <string name="catatan_notice_button_label">CatatanNotice</string>
-    <string name="catatan_notice_open_error">Tidak dapat membuka CatatanNotice.</string>
+    <string name="catatan_notice_button_label">Pengaturan Developer</string>
+    <string name="catatan_notice_open_error">Tidak dapat membuka Pengaturan Developer.</string>
 
     <!-- CatatanNotice -->
     <string name="app_tagline">Catat, pantau, dan tindak lanjuti setiap aktivitas notice dengan rapi.</string>

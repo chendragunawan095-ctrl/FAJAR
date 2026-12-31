@@ -53,6 +53,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -60,6 +63,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.alarm.AlarmConstants
 import com.example.alarm.AlarmScheduler
 import com.example.alarm.IndonesianVoiceEngine
+import com.example.catatan.capture.AutoCapturePreferences
 import com.example.data.ActiveRingingAlarm
 import com.example.data.FajarAiRepository
 import com.example.data.FajarRepository
@@ -71,6 +75,8 @@ import com.example.ui.screens.AlarmRingingOverlay
 import com.example.ui.screens.AlarmScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.MusicScreen
+import com.example.ui.screens.NotificationOnboardingPrefs
+import com.example.ui.screens.NotificationSetupDialog
 import com.example.ui.screens.SettingsSheet
 import com.example.ui.screens.SleepScreen
 import com.example.ui.theme.DawnAmber
@@ -178,14 +184,50 @@ private fun FajarMainShell(
         }
     )
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var postNotificationsGranted by remember {
+        mutableStateOf(NotificationOnboardingPrefs.hasPostNotificationPermission(context))
+    }
+    var listenerAccessGranted by remember {
+        mutableStateOf(AutoCapturePreferences.isNotificationAccessGranted(context))
+    }
+    var showNotificationOnboarding by remember {
+        mutableStateOf(
+            !NotificationOnboardingPrefs.hasShownPrompt(context) &&
+                (!postNotificationsGranted || !listenerAccessGranted)
+        )
+    }
+    var continueToListenerAfterPost by remember { mutableStateOf(false) }
+
     val notificationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { /* Gracefully continue regardless of choice */ }
-
-    LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    ) { granted ->
+        postNotificationsGranted = granted || NotificationOnboardingPrefs.hasPostNotificationPermission(context)
+        val shouldChain = continueToListenerAfterPost
+        continueToListenerAfterPost = false
+        if (shouldChain && !AutoCapturePreferences.isNotificationAccessGranted(context)) {
+            NotificationOnboardingPrefs.openNotificationListenerSettings(context)
+        } else if (postNotificationsGranted && AutoCapturePreferences.isNotificationAccessGranted(context)) {
+            NotificationOnboardingPrefs.markPromptShown(context)
+            showNotificationOnboarding = false
         }
+    }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val postOk = NotificationOnboardingPrefs.hasPostNotificationPermission(context)
+                val listenerOk = AutoCapturePreferences.isNotificationAccessGranted(context)
+                postNotificationsGranted = postOk
+                listenerAccessGranted = listenerOk
+                if (showNotificationOnboarding && postOk && listenerOk) {
+                    NotificationOnboardingPrefs.markPromptShown(context)
+                    showNotificationOnboarding = false
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(pendingAlarm) {
@@ -353,6 +395,28 @@ private fun FajarMainShell(
                 onSnooze = { viewModel.snoozeActiveAlarm() },
                 onDismiss = { viewModel.dismissActiveAlarm() },
                 onReplayGreeting = { viewModel.replayActiveGreeting() }
+            )
+        }
+
+        if (showNotificationOnboarding) {
+            NotificationSetupDialog(
+                postNotificationsGranted = postNotificationsGranted,
+                notificationListenerGranted = listenerAccessGranted,
+                onActivateAll = {
+                    if (!postNotificationsGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        continueToListenerAfterPost = !listenerAccessGranted
+                        notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else if (!listenerAccessGranted) {
+                        NotificationOnboardingPrefs.openNotificationListenerSettings(context)
+                    } else {
+                        NotificationOnboardingPrefs.markPromptShown(context)
+                        showNotificationOnboarding = false
+                    }
+                },
+                onDismiss = {
+                    NotificationOnboardingPrefs.markPromptShown(context)
+                    showNotificationOnboarding = false
+                }
             )
         }
 

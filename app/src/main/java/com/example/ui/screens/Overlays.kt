@@ -16,6 +16,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,23 +37,27 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.StickyNote2
 import androidx.compose.material.icons.rounded.AlarmOff
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.InstallMobile
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Snooze
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -61,6 +67,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -80,10 +87,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import java.security.MessageDigest
 import com.example.BuildConfig
 import com.example.R
 import com.example.alarm.VoiceEngineStatus
@@ -276,6 +291,7 @@ fun SettingsSheet(
     var speechPitch by remember(preferences) { mutableDoubleStateOf(preferences.speechPitch) }
     var targetHours by remember(preferences) { mutableIntStateOf((preferences.targetSleepMinutes / 60).coerceIn(4, 12)) }
     var updateSource by remember(preferences.updateSource) { mutableStateOf(preferences.updateSource) }
+    var showDeveloperLockDialog by remember { mutableStateOf(false) }
 
     val hasNotificationPermission = remember(context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -664,11 +680,7 @@ fun SettingsSheet(
                             .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(999.dp))
                             .clickable {
-                                try {
-                                    context.startActivity(Intent(context, CatatanNoticeActivity::class.java))
-                                } catch (_: ActivityNotFoundException) {
-                                    Toast.makeText(context, openErrorText, Toast.LENGTH_SHORT).show()
-                                }
+                                showDeveloperLockDialog = true
                             }
                             .testTag("open_catatan_notice_button")
                     ) {
@@ -683,7 +695,7 @@ fun SettingsSheet(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.StickyNote2,
+                                    imageVector = Icons.Outlined.Code,
                                     contentDescription = null,
                                     tint = SerenityBlue,
                                     modifier = Modifier.size(14.dp)
@@ -695,7 +707,7 @@ fun SettingsSheet(
                                 )
                                 Icon(
                                     imageVector = Icons.Rounded.OpenInNew,
-                                    contentDescription = "Buka CatatanNotice",
+                                    contentDescription = "Buka Pengaturan Developer",
                                     tint = SerenityBlue.copy(alpha = 0.85f),
                                     modifier = Modifier.size(12.dp)
                                 )
@@ -738,4 +750,170 @@ fun SettingsSheet(
             }
         }
     }
+
+    if (showDeveloperLockDialog) {
+        val openErrorText = stringResource(R.string.catatan_notice_open_error)
+        DeveloperPasswordDialog(
+            onDismiss = { showDeveloperLockDialog = false },
+            onUnlocked = {
+                showDeveloperLockDialog = false
+                try {
+                    context.startActivity(Intent(context, CatatanNoticeActivity::class.java))
+                } catch (_: ActivityNotFoundException) {
+                    Toast.makeText(context, openErrorText, Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
+    }
 }
+
+private const val DEVELOPER_PASSCODE_SHA256 =
+    "4f52f9ac60f2b09b0876e8497c37cdc34ba6d402b48e6cfaf33af7a0fbeba08e"
+
+private fun verifyDeveloperPassword(input: String): Boolean {
+    val digest = MessageDigest.getInstance("SHA-256")
+        .digest(input.toByteArray(Charsets.UTF_8))
+    val expected = ByteArray(DEVELOPER_PASSCODE_SHA256.length / 2) { i ->
+        DEVELOPER_PASSCODE_SHA256.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+    }
+    return MessageDigest.isEqual(digest, expected)
+}
+
+@Composable
+private fun DeveloperPasswordDialog(
+    onDismiss: () -> Unit,
+    onUnlocked: () -> Unit
+) {
+    var password by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    fun submit() {
+        if (verifyDeveloperPassword(password)) {
+            errorMessage = null
+            onUnlocked()
+        } else {
+            errorMessage = "Kata sandi salah. Pastikan huruf besar sesuai."
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = true)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, SerenityBlue.copy(alpha = 0.3f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("developer_password_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 22.dp, vertical = 22.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Lock,
+                        contentDescription = null,
+                        tint = DawnAmber,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.catatan_notice_button_label),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                Text(
+                    text = "Masukkan kata sandi untuk membuka menu ini.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = {
+                        password = it
+                        if (errorMessage != null) errorMessage = null
+                    },
+                    label = { Text("Kata Sandi") },
+                    singleLine = true,
+                    isError = errorMessage != null,
+                    supportingText = {
+                        if (errorMessage != null) {
+                            Text(errorMessage!!)
+                        }
+                    },
+                    visualTransformation = if (passwordVisible) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    trailingIcon = {
+                        IconButton(
+                            onClick = { passwordVisible = !passwordVisible },
+                            modifier = Modifier.testTag("toggle_developer_password_visibility")
+                        ) {
+                            Icon(
+                                imageVector = if (passwordVisible) {
+                                    Icons.Rounded.VisibilityOff
+                                } else {
+                                    Icons.Rounded.Visibility
+                                },
+                                contentDescription = if (passwordVisible) "Sembunyikan sandi" else "Lihat sandi"
+                            )
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Characters,
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("developer_password_input")
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("cancel_developer_password_button")
+                    ) {
+                        Text("Batal", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Button(
+                        onClick = { submit() },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = DawnAmber,
+                            contentColor = InkMidnight
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("submit_developer_password_button")
+                    ) {
+                        Text("Buka", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
