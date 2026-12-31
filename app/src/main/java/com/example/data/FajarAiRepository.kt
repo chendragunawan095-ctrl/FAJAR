@@ -122,28 +122,77 @@ class FajarAiRepository {
         return trimmed
     }
 
-    private fun extractInteractionsText(rawBody: String): String {
-        val root = JSONObject(rawBody)
-        val direct = root.optString("output_text", "")
-        if (direct.isNotBlank()) return direct
-
-        val outputs = root.optJSONArray("outputs") ?: return ""
+    private fun extractTextFromContentArray(contentArray: JSONArray?): String {
+        if (contentArray == null) return ""
         return buildString {
-            for (i in 0 until outputs.length()) {
-                val out = outputs.optJSONObject(i) ?: continue
-                val directText = out.optString("text", "")
-                if (directText.isNotBlank()) {
-                    append(directText)
+            for (j in 0 until contentArray.length()) {
+                val part = contentArray.optJSONObject(j) ?: continue
+                val partType = part.optString("type", "")
+                if (partType.equals("thought", ignoreCase = true) || part.optBoolean("thought", false)) {
                     continue
                 }
-                val contentArray = out.optJSONArray("content") ?: continue
-                for (j in 0 until contentArray.length()) {
-                    val part = contentArray.optJSONObject(j) ?: continue
-                    val partText = part.optString("text", "")
-                    if (partText.isNotBlank()) append(partText)
-                }
+                val partText = part.optString("text", "")
+                if (partText.isNotBlank()) append(partText)
             }
         }.trim()
+    }
+
+    private fun extractTextFromItemsArray(items: JSONArray?): String {
+        if (items == null) return ""
+        val preferred = StringBuilder()
+        val fallback = StringBuilder()
+        for (i in 0 until items.length()) {
+            val item = items.optJSONObject(i) ?: continue
+            val itemType = item.optString("type", "")
+            if (itemType.equals("thought", ignoreCase = true) || item.optBoolean("thought", false)) {
+                continue
+            }
+            val directText = item.optString("text", "")
+            val contentText = extractTextFromContentArray(item.optJSONArray("content"))
+            val chunk = if (contentText.isNotBlank()) contentText else directText
+            if (chunk.isBlank()) continue
+            if (itemType.equals("model_output", ignoreCase = true) ||
+                itemType.equals("text", ignoreCase = true) ||
+                itemType.equals("message", ignoreCase = true)
+            ) {
+                preferred.append(chunk)
+            } else {
+                fallback.append(chunk)
+            }
+        }
+        return if (preferred.isNotBlank()) preferred.toString().trim() else fallback.toString().trim()
+    }
+
+    private fun extractInteractionsText(rawBody: String): String {
+        val root = JSONObject(rawBody)
+
+        // 1. SDK convenience field if present
+        val direct = root.optString("output_text", "")
+        if (direct.isNotBlank()) return direct.trim()
+
+        // 2. Modern Interactions API response: steps[].content[].text
+        val fromSteps = extractTextFromItemsArray(root.optJSONArray("steps"))
+        if (fromSteps.isNotBlank()) return fromSteps
+
+        // 3. Alternative Interactions API response: outputs[].content[].text or outputs[].text
+        val fromOutputs = extractTextFromItemsArray(root.optJSONArray("outputs"))
+        if (fromOutputs.isNotBlank()) return fromOutputs
+
+        // 4. Single output object shape
+        val singleOutput = root.optJSONObject("output")
+        if (singleOutput != null) {
+            val fromSingleContent = extractTextFromContentArray(singleOutput.optJSONArray("content"))
+            if (fromSingleContent.isNotBlank()) return fromSingleContent
+            val fromSingleText = singleOutput.optString("text", "")
+            if (fromSingleText.isNotBlank()) return fromSingleText.trim()
+        }
+
+        // 5. Fallback if server returned candidates[] shape
+        val fromCandidates = extractGenerateContentText(rawBody)
+        if (fromCandidates.isNotBlank()) return fromCandidates
+
+        // 6. Top-level text field fallback
+        return root.optString("text", "").trim()
     }
 
     private fun extractGenerateContentText(rawBody: String): String {
@@ -225,11 +274,15 @@ class FajarAiRepository {
                 throw IllegalStateException(formatHttpError(response.code, modelName, rawBody))
             }
 
-            val text = extractJsonObject(extractInteractionsText(rawBody))
-            if (text.isBlank()) {
-                throw IllegalStateException("Respons AI kosong. Silakan coba lagi.")
+            val extracted = extractInteractionsText(rawBody)
+            if (extracted.isBlank()) {
+                val keys = runCatching {
+                    JSONObject(rawBody).keys().asSequence().joinToString(",")
+                }.getOrDefault("unknown")
+                Log.w(TAG, "Empty Interactions response from $modelName; keys=[$keys]")
+                throw RetryableAiException("Respons AI kosong ($modelName). Silakan coba lagi.")
             }
-            text
+            extractJsonObject(extracted)
         }
     }
 
@@ -282,7 +335,7 @@ class FajarAiRepository {
 
             val text = extractJsonObject(extractGenerateContentText(rawBody))
             if (text.isBlank()) {
-                throw IllegalStateException("Respons AI kosong. Silakan coba lagi.")
+                throw RetryableAiException("Respons AI kosong ($modelName). Silakan coba lagi.")
             }
             text
         }

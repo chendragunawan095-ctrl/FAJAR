@@ -8,6 +8,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -89,6 +91,7 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     alarmsState: UiState<List<AlarmRecord>>,
@@ -191,17 +194,17 @@ fun HomeScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(216.dp)
+                    .heightIn(min = 216.dp)
                     .clip(RoundedCornerShape(28.dp))
             ) {
                 FajarAsyncArtwork(
                     resId = R.drawable.img_dawn_hero,
                     contentDescription = "Latar fajar tenang",
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.matchParentSize()
                 )
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .matchParentSize()
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
@@ -211,15 +214,15 @@ fun HomeScreen(
                                 )
                             )
                         )
+                )
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
                         .padding(22.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.align(Alignment.BottomStart)
-                    ) {
-                        Row(
+                        FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.horizontalScroll(rememberScrollState())
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             PillBadge(
                                 label = if (nextAlarm != null) {
@@ -270,7 +273,6 @@ fun HomeScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    }
                 }
             }
         }
