@@ -339,7 +339,7 @@ class FajarViewModel(
         val prefs = preferencesState.value
         val rate = (prefs.speechRate.toFloat() * persona.rateFactor).coerceIn(0.6f, 1.55f)
         val pitch = (prefs.speechPitch.toFloat() * persona.pitchFactor).coerceIn(0.65f, 1.5f)
-        voiceEngine.speak(text, rate, pitch)
+        voiceEngine.speak(text, rate, pitch, persona)
     }
 
     fun generateAlarmGreetingText(
@@ -474,6 +474,35 @@ class FajarViewModel(
     }
 
     // --- Weather ---
+
+    fun hasLocationPermission(context: Context): Boolean =
+        weatherRepository.hasLocationPermission(context)
+
+    fun refreshWeatherFromGps(context: Context, silent: Boolean = false) {
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            _weatherState.value = UiState.Loading
+            val result = weatherRepository.fetchCurrentWeatherFromGps(appContext)
+            result.onSuccess { summary ->
+                _weatherState.value = UiState.Success(summary)
+                val cleanCity = summary.city.trim().take(60)
+                if (cleanCity.isNotEmpty() && cleanCity != preferencesState.value.weatherCity) {
+                    lastFetchedWeatherCity = cleanCity
+                    repository.savePreferences(preferencesState.value.copy(weatherCity = cleanCity))
+                }
+                if (!silent) {
+                    _events.tryEmit("Cuaca GPS: ${summary.shortLabel()}")
+                }
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "Gagal mendeteksi lokasi GPS."
+                if (!silent) {
+                    _events.tryEmit(msg)
+                }
+                // Fall back cleanly to saved city weather
+                refreshWeather(preferencesState.value.weatherCity, silent = true)
+            }
+        }
+    }
 
     fun refreshWeather(cityOverride: String? = null, silent: Boolean = false) {
         val city = (cityOverride ?: preferencesState.value.weatherCity).trim().ifEmpty { "Jakarta" }

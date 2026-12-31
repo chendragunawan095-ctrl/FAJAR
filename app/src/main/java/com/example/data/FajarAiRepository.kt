@@ -7,23 +7,30 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 private const val TAG = "FajarAiRepo"
 private const val INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 private const val GENERATE_CONTENT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
-private const val PRIMARY_MODEL = "gemini-4-hydrogen"
-private const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
-private const val ATTEMPT_TIMEOUT_MS = 25_000L
+private const val FAST_MODEL = "gemini-3.5-flash-lite"
+private const val SECONDARY_MODEL = "gemini-4-hydrogen"
+private const val FAST_TIMEOUT_MS = 10_000L
+private const val FALLBACK_TIMEOUT_MS = 14_000L
 private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
 private val RETRYABLE_HTTP_CODES = setOf(404, 408, 429, 500, 502, 503, 504)
@@ -31,10 +38,36 @@ private val RETRYABLE_HTTP_CODES = setOf(404, 408, 429, 500, 502, 503, 504)
 class FajarAiRepository {
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(35, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(14, TimeUnit.SECONDS)
+        .writeTimeout(8, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .build()
+
+    private suspend fun executeCancellable(request: Request): Pair<Int, String> =
+        suspendCancellableCoroutine { cont ->
+            val call = client.newCall(request)
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) cont.resumeWithException(e)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    response.use { res ->
+                        val body = try {
+                            res.body?.string().orEmpty()
+                        } catch (e: IOException) {
+                            if (cont.isActive) cont.resumeWithException(e)
+                            return
+                        }
+                        if (cont.isActive) {
+                            cont.resume(res.code to body)
+                        }
+                    }
+                }
+            })
+        }
 
     private val fajarSystemInstruction =
         "Anda adalah ALARM-IN, asisten alarm pintar yang hangat, tenang, elegan, dan fasih berbahasa Indonesia. " +
@@ -258,32 +291,30 @@ class FajarAiRepository {
             .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
-        client.newCall(request).execute().use { response ->
-            val rawBody = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                if (response.code == 400 && includeSchema && (
-                        rawBody.contains("response_format", ignoreCase = true) ||
-                            rawBody.contains("schema", ignoreCase = true)
-                        )
-                ) {
-                    throw RetryableAiException("response_format rejected, retry without schema")
-                }
-                if (response.code in RETRYABLE_HTTP_CODES) {
-                    throw RetryableAiException(formatHttpError(response.code, modelName, rawBody))
-                }
-                throw IllegalStateException(formatHttpError(response.code, modelName, rawBody))
+        val (code, rawBody) = executeCancellable(request)
+        if (code !in 200..299) {
+            if (code == 400 && includeSchema && (
+                    rawBody.contains("response_format", ignoreCase = true) ||
+                        rawBody.contains("schema", ignoreCase = true)
+                    )
+            ) {
+                throw RetryableAiException("response_format rejected, retry without schema")
             }
-
-            val extracted = extractInteractionsText(rawBody)
-            if (extracted.isBlank()) {
-                val keys = runCatching {
-                    JSONObject(rawBody).keys().asSequence().joinToString(",")
-                }.getOrDefault("unknown")
-                Log.w(TAG, "Empty Interactions response from $modelName; keys=[$keys]")
-                throw RetryableAiException("Respons AI kosong ($modelName). Silakan coba lagi.")
+            if (code in RETRYABLE_HTTP_CODES) {
+                throw RetryableAiException(formatHttpError(code, modelName, rawBody))
             }
-            extractJsonObject(extracted)
+            throw IllegalStateException(formatHttpError(code, modelName, rawBody))
         }
+
+        val extracted = extractInteractionsText(rawBody)
+        if (extracted.isBlank()) {
+            val keys = runCatching {
+                JSONObject(rawBody).keys().asSequence().joinToString(",")
+            }.getOrDefault("unknown")
+            Log.w(TAG, "Empty Interactions response from $modelName; keys=[$keys]")
+            throw RetryableAiException("Respons AI kosong ($modelName). Silakan coba lagi.")
+        }
+        extractJsonObject(extracted)
     }
 
     private suspend fun callGenerateContentApi(
@@ -324,60 +355,58 @@ class FajarAiRepository {
             .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
-        client.newCall(request).execute().use { response ->
-            val rawBody = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                if (response.code in RETRYABLE_HTTP_CODES) {
-                    throw RetryableAiException(formatHttpError(response.code, modelName, rawBody))
-                }
-                throw IllegalStateException(formatHttpError(response.code, modelName, rawBody))
+        val (code, rawBody) = executeCancellable(request)
+        if (code !in 200..299) {
+            if (code in RETRYABLE_HTTP_CODES) {
+                throw RetryableAiException(formatHttpError(code, modelName, rawBody))
             }
-
-            val text = extractJsonObject(extractGenerateContentText(rawBody))
-            if (text.isBlank()) {
-                throw RetryableAiException("Respons AI kosong ($modelName). Silakan coba lagi.")
-            }
-            text
+            throw IllegalStateException(formatHttpError(code, modelName, rawBody))
         }
+
+        val text = extractJsonObject(extractGenerateContentText(rawBody))
+        if (text.isBlank()) {
+            throw RetryableAiException("Respons AI kosong ($modelName). Silakan coba lagi.")
+        }
+        text
     }
 
     private suspend fun requestJsonWithFallback(
         prompt: String,
         schema: JSONObject,
-        maxTokens: Int = 4096
+        maxTokens: Int = 1024
     ): String {
         val apiKey = requireApiKey()
         val jsonPrompt = "$prompt\n\nKembalikan hanya satu objek JSON valid sesuai struktur: $schema"
-        val attempts: List<Pair<String, suspend () -> String>> = listOf(
-            "interactions:$PRIMARY_MODEL" to {
-                callInteractionsApi(PRIMARY_MODEL, apiKey, prompt, schema, includeSchema = true)
+        val attempts: List<Triple<String, Long, suspend () -> String>> = listOf(
+            Triple("interactions:$FAST_MODEL", FAST_TIMEOUT_MS) {
+                callInteractionsApi(FAST_MODEL, apiKey, prompt, schema, includeSchema = true)
             },
-            "interactions-plain:$PRIMARY_MODEL" to {
-                callInteractionsApi(PRIMARY_MODEL, apiKey, jsonPrompt, schema, includeSchema = false)
+            Triple("generateContent:$FAST_MODEL", FAST_TIMEOUT_MS) {
+                callGenerateContentApi(FAST_MODEL, apiKey, prompt, schema, maxTokens)
             },
-            "interactions:$FALLBACK_MODEL" to {
-                callInteractionsApi(FALLBACK_MODEL, apiKey, prompt, schema, includeSchema = true)
+            Triple("interactions-plain:$FAST_MODEL", FAST_TIMEOUT_MS) {
+                callInteractionsApi(FAST_MODEL, apiKey, jsonPrompt, schema, includeSchema = false)
             },
-            "generateContent:$PRIMARY_MODEL" to {
-                callGenerateContentApi(PRIMARY_MODEL, apiKey, prompt, schema, maxTokens)
-            },
-            "generateContent:$FALLBACK_MODEL" to {
-                callGenerateContentApi(FALLBACK_MODEL, apiKey, prompt, schema, maxTokens)
+            Triple("interactions:$SECONDARY_MODEL", FALLBACK_TIMEOUT_MS) {
+                callInteractionsApi(SECONDARY_MODEL, apiKey, prompt, schema, includeSchema = true)
             }
         )
 
         var lastError: Exception? = null
-        for ((label, call) in attempts) {
+        for ((label, timeoutMs, call) in attempts) {
             try {
-                return withTimeout(ATTEMPT_TIMEOUT_MS) { call() }
+                return withTimeout(timeoutMs) { call() }
             } catch (e: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()
-                Log.w(TAG, "$label timed out", e)
+                Log.w(TAG, "$label timed out after ${timeoutMs}ms", e)
                 lastError = e
             } catch (e: CancellationException) {
                 throw e
             } catch (e: RetryableAiException) {
                 Log.w(TAG, "$label failed (retryable): ${e.message}")
+                lastError = e
+            } catch (e: IOException) {
+                Log.w(TAG, "$label network error: ${e.message}")
                 lastError = e
             }
         }
@@ -404,7 +433,7 @@ class FajarAiRepository {
             Pastikan field bpm berada di antara 45 hingga 160 dan alasan ditulis dalam bahasa Indonesia yang elegan dan ringkas.
         """.trimIndent()
 
-        val jsonText = requestJsonWithFallback(prompt, musicSchema, maxTokens = 4096)
+        val jsonText = requestJsonWithFallback(prompt, musicSchema, maxTokens = 1536)
         val root = JSONObject(jsonText)
         val array = root.getJSONArray("tracks")
         return (0 until array.length()).mapNotNull { idx ->
@@ -457,7 +486,7 @@ class FajarAiRepository {
             Tulis naskah `spokenScript` dalam bahasa Indonesia alami yang enak dibacakan oleh Text-to-Speech (2-3 kalimat, tanpa emoji, tanpa markdown, tanpa kata kasar).
         """.trimIndent()
 
-        val jsonText = requestJsonWithFallback(prompt, briefingSchema, maxTokens = 2048)
+        val jsonText = requestJsonWithFallback(prompt, briefingSchema, maxTokens = 512)
         val root = JSONObject(jsonText)
         return MorningBriefing(
             headline = root.optString("headline", "Waktunya Bangun!").trim(),
@@ -484,7 +513,7 @@ class FajarAiRepository {
             Isi `spokenScript` tanpa emoji, tanpa tanda bintang/markdown, maksimal 220 karakter agar pas dibacakan alarm suara.
         """.format(hour, minute).trimIndent()
 
-        val jsonText = requestJsonWithFallback(prompt, briefingSchema, maxTokens = 1024)
+        val jsonText = requestJsonWithFallback(prompt, briefingSchema, maxTokens = 256)
         return JSONObject(jsonText).optString("spokenScript").trim().take(400)
     }
 
@@ -507,7 +536,7 @@ class FajarAiRepository {
             Berikan ringkasan yang empatik, 1 saran praktis dalam bahasa Indonesia, dan saran jam tidur optimal (format HH:mm).
         """.trimIndent()
 
-        val jsonText = requestJsonWithFallback(prompt, sleepInsightSchema, maxTokens = 2048)
+        val jsonText = requestJsonWithFallback(prompt, sleepInsightSchema, maxTokens = 512)
         val root = JSONObject(jsonText)
         return SleepInsight(
             summary = root.optString("summary").trim(),

@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Snooze
@@ -336,7 +337,8 @@ fun SettingsSheet(
     onInstallUpdate: () -> Unit,
     onExportBackup: () -> Unit,
     onRestoreBackup: () -> Unit,
-    onUploadBackupWebhook: (String) -> Unit
+    onUploadBackupWebhook: (String) -> Unit,
+    onDetectGpsWeather: () -> Unit
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -416,6 +418,7 @@ fun SettingsSheet(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     val (label, color) = when (voiceStatus) {
+                        VoiceEngineStatus.READY_NEURAL_AND_LOCAL -> "Suara Natural AI + Lokal" to CalmSage
                         VoiceEngineStatus.READY_INDONESIAN -> "Siap (id-ID)" to CalmSage
                         VoiceEngineStatus.READY_FALLBACK -> "Default Perangkat" to WarmGold
                         VoiceEngineStatus.INITIALIZING -> "Menyiapkan..." to SerenityBlue
@@ -516,7 +519,7 @@ fun SettingsSheet(
                 OutlinedTextField(
                     value = weatherCity,
                     onValueChange = { if (it.length <= 60) weatherCity = it },
-                    label = { Text("Kota Cuaca (tanpa GPS)") },
+                    label = { Text("Kota Cuaca (otomatis via GPS / manual)") },
                     placeholder = { Text("Contoh: Bandung, Surabaya, Jakarta") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
@@ -524,6 +527,19 @@ fun SettingsSheet(
                         .fillMaxWidth()
                         .testTag("settings_weather_city_input")
                 )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onDetectGpsWeather,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("settings_detect_gps_button")
+                ) {
+                    Icon(Icons.Rounded.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Deteksi Lokasi GPS Sekarang")
+                }
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedTextField(
                     value = morningRoutine,

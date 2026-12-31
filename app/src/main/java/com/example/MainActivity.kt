@@ -268,6 +268,37 @@ private fun FajarMainShell(
         }
     }
 
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { permissions ->
+        val granted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) {
+            viewModel.refreshWeatherFromGps(context, silent = false)
+        } else {
+            viewModel.refreshWeather(silent = false)
+        }
+    }
+
+    val triggerGpsWeather: () -> Unit = {
+        if (viewModel.hasLocationPermission(context)) {
+            viewModel.refreshWeatherFromGps(context, silent = false)
+        } else {
+            locationPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                    Manifest.permission.ACCESS_FINE_LOCATION
+                )
+            )
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (viewModel.hasLocationPermission(context)) {
+            viewModel.refreshWeatherFromGps(context, silent = true)
+        }
+    }
+
     var currentTab by remember { mutableStateOf(FajarTab.HOME) }
     var showSettings by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -345,6 +376,7 @@ private fun FajarMainShell(
                                         isSpeaking = isSpeaking,
                                         onNavigate = { currentTab = it },
                                         onOpenSettings = { showSettings = true },
+                                        onRefreshWeather = triggerGpsWeather,
                                         postNotificationsGranted = postNotificationsGranted,
                                         listenerAccessGranted = listenerAccessGranted,
                                         onOpenPermissions = { showNotificationOnboarding = true },
@@ -408,6 +440,7 @@ private fun FajarMainShell(
                             isSpeaking = isSpeaking,
                             onNavigate = { currentTab = it },
                             onOpenSettings = { showSettings = true },
+                            onRefreshWeather = triggerGpsWeather,
                             postNotificationsGranted = postNotificationsGranted,
                             listenerAccessGranted = listenerAccessGranted,
                             onOpenPermissions = { showNotificationOnboarding = true },
@@ -498,7 +531,8 @@ private fun FajarMainShell(
                 },
                 onUploadBackupWebhook = { url ->
                     viewModel.uploadBackupToWebhook(url)
-                }
+                },
+                onDetectGpsWeather = triggerGpsWeather
             )
         }
     }
@@ -523,6 +557,7 @@ private fun FajarTabContent(
     isSpeaking: Boolean,
     onNavigate: (FajarTab) -> Unit,
     onOpenSettings: () -> Unit,
+    onRefreshWeather: () -> Unit,
     postNotificationsGranted: Boolean,
     listenerAccessGranted: Boolean,
     onOpenPermissions: () -> Unit,
@@ -544,7 +579,7 @@ private fun FajarTabContent(
             getCountdown = { viewModel.getNextAlarmCountdown(it) },
             onSelectPersona = { viewModel.selectVoicePersona(it) },
             onGenerateBriefing = { viewModel.generateMorningBriefing(it) },
-            onRefreshWeather = { viewModel.refreshWeather() },
+            onRefreshWeather = onRefreshWeather,
             onSpeakText = { viewModel.speakWithPersona(it, selectedPersona) },
             onStopSpeaking = { viewModel.stopSpeaking() },
             onNavigate = onNavigate,
