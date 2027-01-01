@@ -54,6 +54,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,9 +62,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.alarm.AlarmPermissionHelper
 import com.example.data.AlarmRecord
 import com.example.data.AlarmTone
 import com.example.data.AssistantVoice
@@ -106,8 +112,25 @@ fun AlarmScreen(
     onGenerateGreeting: (VoicePersona, AssistantVoice, String, Int, Int, (String) -> Unit) -> Unit,
     contentPadding: PaddingValues
 ) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var editingAlarm by remember { mutableStateOf<AlarmRecord?>(null) }
     var showEditor by remember { mutableStateOf(false) }
+    var canOverlay by remember { mutableStateOf(AlarmPermissionHelper.canDrawOverlays(context)) }
+    var canFullScreen by remember { mutableStateOf(AlarmPermissionHelper.canUseFullScreenIntent(context)) }
+    var canExactAlarm by remember { mutableStateOf(AlarmPermissionHelper.canScheduleExactAlarms(context)) }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                canOverlay = AlarmPermissionHelper.canDrawOverlays(context)
+                canFullScreen = AlarmPermissionHelper.canUseFullScreenIntent(context)
+                canExactAlarm = AlarmPermissionHelper.canScheduleExactAlarms(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -132,6 +155,19 @@ fun AlarmScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+
+            if (!canOverlay || !canFullScreen || !canExactAlarm) {
+                item {
+                    AlarmPriorityPermissionCard(
+                        canOverlay = canOverlay,
+                        canFullScreen = canFullScreen,
+                        canExactAlarm = canExactAlarm,
+                        onOpenOverlay = { AlarmPermissionHelper.openOverlayPermissionSettings(context) },
+                        onOpenFullScreen = { AlarmPermissionHelper.openFullScreenIntentSettings(context) },
+                        onOpenExactAlarm = { AlarmPermissionHelper.openExactAlarmSettings(context) }
+                    )
+                }
             }
 
             when (alarmsState) {
@@ -1023,3 +1059,129 @@ private fun AlarmEditorSheet(
         }
     }
 }
+
+@Composable
+private fun AlarmPriorityPermissionCard(
+    canOverlay: Boolean,
+    canFullScreen: Boolean,
+    canExactAlarm: Boolean,
+    onOpenOverlay: () -> Unit,
+    onOpenFullScreen: () -> Unit,
+    onOpenExactAlarm: () -> Unit
+) {
+    DuskGlassCard(
+        borderColor = DawnAmber.copy(alpha = 0.45f),
+        modifier = Modifier.testTag("alarm_priority_permission_card")
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.NotificationsActive,
+                    contentDescription = "Izin prioritas alarm layar penuh",
+                    tint = DawnAmber,
+                    modifier = Modifier.size(22.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Aktifkan Layar Penuh Alarm",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Agar alarm langsung tampil penuh di atas aplikasi apa pun dan layar kunci saat berbunyi.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            if (!canOverlay) {
+                AlarmPermissionActionRow(
+                    title = "Tampil di atas aplikasi lain",
+                    subtitle = "Wajib agar layar alarm langsung muncul menutupi aplikasi yang sedang dibuka.",
+                    buttonLabel = "Aktifkan",
+                    testTag = "enable_overlay_permission_button",
+                    onClick = onOpenOverlay
+                )
+            }
+
+            if (!canFullScreen) {
+                AlarmPermissionActionRow(
+                    title = "Notifikasi layar penuh",
+                    subtitle = "Agar layar alarm otomatis menyala saat HP terkunci atau layar mati.",
+                    buttonLabel = "Aktifkan",
+                    testTag = "enable_fullscreen_permission_button",
+                    onClick = onOpenFullScreen
+                )
+            }
+
+            if (!canExactAlarm) {
+                AlarmPermissionActionRow(
+                    title = "Alarm tepat waktu",
+                    subtitle = "Agar alarm berbunyi tepat di menit yang sudah diatur.",
+                    buttonLabel = "Aktifkan",
+                    testTag = "enable_exact_alarm_permission_button",
+                    onClick = onOpenExactAlarm
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlarmPermissionActionRow(
+    title: String,
+    subtitle: String,
+    buttonLabel: String,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = NightIndigo.copy(alpha = 0.65f),
+        border = BorderStroke(1.dp, HairlineDusk),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Button(
+                onClick = onClick,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = DawnAmber,
+                    contentColor = InkMidnight
+                ),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag(testTag)
+            ) {
+                Text(
+                    text = buttonLabel,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                )
+            }
+        }
+    }
+}
+

@@ -22,7 +22,8 @@ import java.util.Calendar
 private const val TAG = "AlarmScheduler"
 
 object AlarmConstants {
-    const val CHANNEL_ID = "fajar_alarm_channel"
+    private const val LEGACY_CHANNEL_ID = "fajar_alarm_channel"
+    const val CHANNEL_ID = "fajar_alarm_channel_v2"
     const val BEDTIME_CHANNEL_ID = "alarm_in_bedtime_channel"
     const val BEDTIME_REQUEST_CODE = 8801
     const val BEDTIME_NOTIFICATION_ID = 8802
@@ -43,7 +44,14 @@ object AlarmConstants {
     const val EXTRA_BEDTIME_ALARM_TIME = "extra_bedtime_alarm_time"
     const val EXTRA_BEDTIME_TARGET_HOURS = "extra_bedtime_target_hours"
     const val ACTION_ALARM_TRIGGER = "com.example.ACTION_FAJAR_ALARM_TRIGGER"
+    const val ACTION_DISMISS_ALARM = "com.example.ACTION_ALARM_IN_DISMISS"
+    const val ACTION_SNOOZE_ALARM = "com.example.ACTION_ALARM_IN_SNOOZE"
     const val ACTION_BEDTIME_REMINDER = "com.example.ACTION_ALARM_IN_BEDTIME_REMINDER"
+
+    fun notificationIdFor(alarmId: String): Int {
+        val positive = (alarmId.hashCode() and 0x7fffffff) % 100_000
+        return positive + 1000
+    }
 
     fun snoozeMinutesForAttempt(usedCount: Int): Int = when (usedCount.coerceAtLeast(0)) {
         0 -> 10
@@ -51,6 +59,8 @@ object AlarmConstants {
         2 -> 5
         else -> 3
     }
+
+    internal const val OLD_CHANNEL_ID = LEGACY_CHANNEL_ID
 }
 
 class AlarmScheduler(private val context: Context) {
@@ -64,7 +74,14 @@ class AlarmScheduler(private val context: Context) {
     fun ensureNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            if (manager.getNotificationChannel(AlarmConstants.OLD_CHANNEL_ID) != null) {
+                manager.deleteNotificationChannel(AlarmConstants.OLD_CHANNEL_ID)
+            }
             if (manager.getNotificationChannel(AlarmConstants.CHANNEL_ID) == null) {
+                val alarmAudio = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
                 val channel = NotificationChannel(
                     AlarmConstants.CHANNEL_ID,
                     context.getString(R.string.notification_channel_alarm),
@@ -72,7 +89,9 @@ class AlarmScheduler(private val context: Context) {
                 ).apply {
                     description = context.getString(R.string.notification_channel_alarm_desc)
                     enableVibration(true)
+                    setBypassDnd(true)
                     lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                    setSound(null, alarmAudio)
                 }
                 manager.createNotificationChannel(channel)
             }
