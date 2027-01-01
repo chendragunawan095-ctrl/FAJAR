@@ -147,7 +147,7 @@
     <string name="capture_enable_title">Aktifkan Tangkap Otomatis</string>
     <string name="capture_enable_desc">Simpan otomatis notifikasi baru ke daftar Aktivitas.</string>
     <string name="capture_calls_title">Tangkap Notifikasi Panggilan</string>
-    <string name="capture_calls_desc">Mencatat panggilan masuk atau tak terjawab (seperti WA/Telepon) sebagai prioritas Tinggi.</string>
+    <string name="capture_calls_desc">Mencatat panggilan masuk, berlangsung, atau tak terjawab dari aplikasi mana pun beserta nama pemanggilnya sebagai prioritas Tinggi.</string>
     <string name="capture_summary_title">Abaikan Ringkasan Grup</string>
     <string name="capture_summary_desc">Hindari catatan ganda dari ringkasan notifikasi Android.</string>
     <string name="capture_all_apps_title">Tangkap Semua Aplikasi</string>
@@ -179,7 +179,7 @@
     <string name="webhook_status_off">Auto-Kirim OFF</string>
     <string name="webhook_status_missing">URL belum diatur</string>
     <string name="pdf_export_title">Laporan PDF Ringan</string>
-    <string name="pdf_export_subtitle">Simpan ke HP atau bagikan langsung (~10–50 KB teks vektor murni).</string>
+    <string name="pdf_export_subtitle">Simpan ke HP atau bagikan langsung (~1–5 KB teks vektor terkompresi).</string>
     <string name="pdf_share_all">Bagikan PDF</string>
     <string name="pdf_save_all">Simpan PDF</string>
     <string name="pdf_share_single">Bagikan PDF</string>
@@ -198,4 +198,18 @@
     <string name="detail_drive_pending_auto">Sedang diproses &amp; dikirim otomatis ke Google Drive…</string>
     <string name="detail_drive_queued_auto">Menunggu jaringan — PDF akan dikirim ulang otomatis begitu online.</string>
     <string name="detail_drive_local_only">Tersimpan lokal. Atur URL Drive sekali agar setiap notice langsung terkirim otomatis.</string>
+    <string name="view_mode_timeline">Daftar</string>
+    <string name="view_mode_threads">Percakapan</string>
+    <string name="filter_possibly_deleted">Mungkin dihapus</string>
+    <string name="filter_possibly_deleted_count">Mungkin dihapus (%1$d)</string>
+    <string name="badge_possibly_deleted">Mungkin dihapus</string>
+    <string name="thread_message_count">%1$d pesan</string>
+    <string name="thread_deleted_count">%1$d mungkin dihapus</string>
+    <string name="thread_sheet_title">Riwayat Percakapan</string>
+    <string name="thread_tap_detail_hint">Ketuk pesan untuk membuka detail &amp; catatan</string>
+    <string name="thread_open_history">Lihat Riwayat Percakapan</string>
+    <string name="detail_deleted_title">Kemungkinan Pesan Dihapus</string>
+    <string name="detail_deleted_note">Status ini dideteksi otomatis dari penarikan atau penggantian notifikasi. Android tidak selalu dapat membedakan pesan yang dihapus pengirim dari pesan yang dibaca di perangkat lain.</string>
+    <string name="detail_deleted_detected_at">Terdeteksi</string>
+    <string name="detail_original_text_label">Teks asli yang tersimpan</string>
 </resources>

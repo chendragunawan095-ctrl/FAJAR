@@ -7,6 +7,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -415,7 +417,7 @@ private fun AlarmItemCard(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun AlarmEditorSheet(
     initial: AlarmRecord?,
@@ -449,6 +451,12 @@ private fun AlarmEditorSheet(
         val persona = VoicePersona.fromKey(initial?.voiceStyle)
         mutableStateOf(
             initial?.greetingText?.ifBlank { persona.presets.first() } ?: persona.presets.first()
+        )
+    }
+    var hasCustomText by remember(initial) {
+        val rawText = initial?.greetingText?.trim().orEmpty()
+        mutableStateOf(
+            rawText.isNotEmpty() && VoicePersona.entries.none { p -> rawText in p.presets }
         )
     }
     var selectedTone by remember(initial) {
@@ -723,8 +731,15 @@ private fun AlarmEditorSheet(
                                     .clickable {
                                         selectedPersona = persona
                                         presetIndex = 0
-                                        val nextLine = persona.presets.first()
-                                        greetingText = nextLine
+                                        val isCurrentPreset = VoicePersona.entries.any { p ->
+                                            greetingText.trim() in p.presets
+                                        }
+                                        val nextLine = if (!hasCustomText && (greetingText.isBlank() || isCurrentPreset)) {
+                                            persona.presets.first().also { greetingText = it }
+                                        } else {
+                                            // Preserve whatever the user wrote; only apply the new speaking style!
+                                            greetingText.trim().ifBlank { persona.presets.first() }
+                                        }
                                         onSpeakSample(nextLine, persona, selectedAssistant)
                                     }
                                     .testTag("alarm_persona_${persona.key}")
@@ -751,7 +766,12 @@ private fun AlarmEditorSheet(
                     Spacer(modifier = Modifier.height(12.dp))
                     OutlinedTextField(
                         value = greetingText,
-                        onValueChange = { if (it.length <= 500) greetingText = it },
+                        onValueChange = {
+                            if (it.length <= 500) {
+                                greetingText = it
+                                hasCustomText = it.isNotBlank()
+                            }
+                        },
                         label = {
                             Text(
                                 if (isVoiceOnlyRingtone) {
@@ -775,11 +795,10 @@ private fun AlarmEditorSheet(
                             .testTag("alarm_greeting_input")
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedButton(
                             onClick = { onSpeakSample(greetingText, selectedPersona, selectedAssistant) },
@@ -797,6 +816,7 @@ private fun AlarmEditorSheet(
                                 presetIndex = (presetIndex + 1) % selectedPersona.presets.size
                                 val nextLine = selectedPersona.presets[presetIndex]
                                 greetingText = nextLine
+                                hasCustomText = false
                                 onSpeakSample(nextLine, selectedPersona, selectedAssistant)
                             },
                             shape = RoundedCornerShape(12.dp),
@@ -818,6 +838,7 @@ private fun AlarmEditorSheet(
                                     timePickerState.minute
                                 ) { generated ->
                                     greetingText = generated
+                                    hasCustomText = true
                                 }
                             },
                             enabled = !isGeneratingGreeting,

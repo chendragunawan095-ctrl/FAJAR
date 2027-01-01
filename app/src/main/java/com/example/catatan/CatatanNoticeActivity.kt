@@ -74,6 +74,7 @@ import com.example.catatan.ui.screens.DriveWebhookSheet
 import com.example.catatan.ui.screens.HomeScreen
 import com.example.catatan.ui.screens.NoticeDetailSheet
 import com.example.catatan.ui.screens.NoticeEditorSheet
+import com.example.catatan.ui.screens.NoticeThreadSheet
 import com.example.catatan.ui.screens.SummaryScreen
 import com.example.catatan.ui.state.NoticeEvent
 import com.example.catatan.ui.state.NoticeViewModel
@@ -139,6 +140,8 @@ private fun CatatNoticeShell() {
 
     val noticesState by viewModel.noticesState.collectAsStateWithLifecycle()
     val filters by viewModel.filters.collectAsStateWithLifecycle()
+    val viewMode by viewModel.viewMode.collectAsStateWithLifecycle()
+    val selectedThreadKey by viewModel.selectedThreadKey.collectAsStateWithLifecycle()
     val selectedNoticeId by viewModel.selectedNoticeId.collectAsStateWithLifecycle()
     val activitiesState by viewModel.selectedNoticeActivities.collectAsStateWithLifecycle()
     val isSubmitting by viewModel.isSubmitting.collectAsStateWithLifecycle()
@@ -214,7 +217,8 @@ private fun CatatNoticeShell() {
             !showEditorSheet &&
             !showAutoCaptureSheet &&
             !showWebhookSheet &&
-            selectedNoticeId == null,
+            selectedNoticeId == null &&
+            selectedThreadKey == null,
     ) {
         selectedTab = AppTab.AKTIVITAS
     }
@@ -222,6 +226,12 @@ private fun CatatNoticeShell() {
     val selectedNotice = remember(noticesState, selectedNoticeId) {
         val list = (noticesState as? UiState.Success)?.data ?: emptyList()
         selectedNoticeId?.let { id -> list.firstOrNull { it.id == id } }
+    }
+
+    val selectedThread = remember(noticesState, selectedThreadKey) {
+        val key = selectedThreadKey ?: return@remember null
+        val list = (noticesState as? UiState.Success)?.data ?: emptyList()
+        NoticeViewModel.groupIntoThreads(list).firstOrNull { it.threadKey == key }
     }
 
     val pendingCount = remember(noticesState) {
@@ -340,14 +350,18 @@ private fun CatatNoticeShell() {
                         AppTab.AKTIVITAS -> HomeScreen(
                             noticesState = noticesState,
                             filters = filters,
+                            viewMode = viewMode,
                             isAutoCaptureActive = isAutoCaptureActive,
                             isWebhookActive = isWebhookActive,
                             isWebhookLocked = isWebhookLocked,
                             onSearchChange = viewModel::updateSearchQuery,
                             onToggleStatusFilter = viewModel::toggleStatusFilter,
                             onTogglePriorityFilter = viewModel::togglePriorityFilter,
+                            onToggleDeletedFilter = viewModel::toggleDeletedFilter,
+                            onViewModeChange = viewModel::setViewMode,
                             onResetFilters = viewModel::resetFilters,
                             onNoticeClick = { viewModel.selectNotice(it.id) },
+                            onThreadClick = { thread -> viewModel.selectThread(thread.threadKey) },
                             onQuickToggleDone = { notice ->
                                 val next = if (notice.statusEnum == NoticeStatus.SELESAI) {
                                     NoticeStatus.DIPROSES
@@ -403,6 +417,14 @@ private fun CatatNoticeShell() {
             }
         }
 
+        if (selectedThread != null && selectedNotice == null) {
+            NoticeThreadSheet(
+                thread = selectedThread,
+                onDismiss = { viewModel.selectThread(null) },
+                onMessageClick = { msg -> viewModel.selectNotice(msg.id) },
+            )
+        }
+
         if (selectedNotice != null) {
             NoticeDetailSheet(
                 notice = selectedNotice,
@@ -429,6 +451,11 @@ private fun CatatNoticeShell() {
                 },
                 onSharePdf = {
                     viewModel.shareSingleNoticePdf(context, selectedNotice)
+                },
+                onOpenThread = {
+                    val key = NoticeViewModel.threadKeyFor(selectedNotice)
+                    viewModel.selectNotice(null)
+                    viewModel.selectThread(key)
                 },
             )
         }

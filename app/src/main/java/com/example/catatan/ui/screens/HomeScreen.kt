@@ -27,9 +27,12 @@ import androidx.compose.material.icons.outlined.NotificationsPaused
 import androidx.compose.material.icons.rounded.AutoMode
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -56,8 +59,11 @@ import com.example.catatan.ui.components.EmptyNoticeState
 import com.example.catatan.ui.components.ErrorNoticeState
 import com.example.catatan.ui.components.KpiMiniCard
 import com.example.catatan.ui.components.NoticeCard
+import com.example.catatan.ui.components.NoticeThreadCard
 import com.example.catatan.ui.components.priorityAccentColor
 import com.example.catatan.ui.state.NoticeFilterState
+import com.example.catatan.ui.state.NoticeThread
+import com.example.catatan.ui.state.NoticeViewMode
 import com.example.catatan.ui.state.NoticeViewModel
 import com.example.catatan.ui.state.UiState
 
@@ -65,14 +71,18 @@ import com.example.catatan.ui.state.UiState
 fun HomeScreen(
     noticesState: UiState<List<NoticeItem>>,
     filters: NoticeFilterState,
+    viewMode: NoticeViewMode,
     isAutoCaptureActive: Boolean,
     isWebhookActive: Boolean,
     isWebhookLocked: Boolean,
     onSearchChange: (String) -> Unit,
     onToggleStatusFilter: (NoticeStatus?) -> Unit,
     onTogglePriorityFilter: (NoticePriority?) -> Unit,
+    onToggleDeletedFilter: () -> Unit,
+    onViewModeChange: (NoticeViewMode) -> Unit,
     onResetFilters: () -> Unit,
     onNoticeClick: (NoticeItem) -> Unit,
+    onThreadClick: (NoticeThread) -> Unit,
     onQuickToggleDone: (NoticeItem) -> Unit,
     onAddClick: () -> Unit,
     onAutoCaptureClick: () -> Unit,
@@ -286,7 +296,7 @@ fun HomeScreen(
                             label = stringResource(R.string.kpi_total),
                             count = summary.total,
                             accentColor = MaterialTheme.colorScheme.primary,
-                            isSelected = filters.status == null && filters.priority == null,
+                            isSelected = filters.status == null && filters.priority == null && !filters.onlyDeleted,
                             onClick = onResetFilters,
                             modifier = Modifier.weight(1f),
                             testTag = "kpi_total_card",
@@ -359,8 +369,55 @@ fun HomeScreen(
                 )
             }
 
+            // View mode switcher: Daftar vs Percakapan (Thread View)
+            item(key = "view_mode") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FilterChip(
+                        selected = viewMode == NoticeViewMode.TIMELINE,
+                        onClick = { onViewModeChange(NoticeViewMode.TIMELINE) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.ViewAgenda,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                        label = { Text(stringResource(R.string.view_mode_timeline)) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.primary,
+                            selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
+                        ),
+                        modifier = Modifier.testTag("view_mode_timeline"),
+                    )
+                    FilterChip(
+                        selected = viewMode == NoticeViewMode.THREAD,
+                        onClick = { onViewModeChange(NoticeViewMode.THREAD) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Forum,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                        label = { Text(stringResource(R.string.view_mode_threads)) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.primary,
+                            selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
+                        ),
+                        modifier = Modifier.testTag("view_mode_threads"),
+                    )
+                }
+            }
+
             // Filters
             item(key = "filters") {
+                val deletedTotal = (noticesState as? UiState.Success)?.data?.count { it.possiblyDeleted } ?: 0
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -368,7 +425,46 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     FilterChip(
-                        selected = filters.status == null,
+                        selected = filters.onlyDeleted,
+                        onClick = onToggleDeletedFilter,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteSweep,
+                                contentDescription = null,
+                                tint = if (filters.onlyDeleted || deletedTotal > 0) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                        label = {
+                            Text(
+                                if (deletedTotal > 0) {
+                                    stringResource(R.string.filter_possibly_deleted_count, deletedTotal)
+                                } else {
+                                    stringResource(R.string.filter_possibly_deleted)
+                                },
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.errorContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.error,
+                            selectedLeadingIconColor = MaterialTheme.colorScheme.error,
+                        ),
+                        modifier = Modifier.testTag("filter_possibly_deleted"),
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 2.dp, vertical = 12.dp)
+                            .size(width = 1.dp, height = 24.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant),
+                    )
+
+                    FilterChip(
+                        selected = filters.status == null && !filters.onlyDeleted,
                         onClick = { onToggleStatusFilter(null) },
                         label = { Text(stringResource(R.string.filter_all)) },
                         modifier = Modifier.testTag("filter_status_all"),
@@ -458,6 +554,17 @@ fun HomeScreen(
                                 subtitle = stringResource(R.string.empty_filtered_subtitle),
                                 actionLabel = stringResource(R.string.action_reset_filter),
                                 onAction = onResetFilters,
+                            )
+                        }
+                    } else if (viewMode == NoticeViewMode.THREAD) {
+                        val threads = NoticeViewModel.groupIntoThreads(filtered)
+                        items(
+                            items = threads,
+                            key = { "thread_${it.threadKey}" },
+                        ) { thread ->
+                            NoticeThreadCard(
+                                thread = thread,
+                                onClick = { onThreadClick(thread) },
                             )
                         }
                     } else {

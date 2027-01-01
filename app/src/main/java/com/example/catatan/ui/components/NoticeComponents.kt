@@ -9,6 +9,8 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,8 +36,10 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.PhoneInTalk
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -80,6 +84,7 @@ import com.example.catatan.ui.theme.PriorityLow
 import com.example.catatan.ui.theme.PriorityLowContainer
 import com.example.catatan.ui.theme.PriorityMedium
 import com.example.catatan.ui.theme.PriorityMediumContainer
+import com.example.catatan.ui.state.NoticeThread
 import com.example.catatan.ui.util.formatEpochDate
 import com.example.catatan.ui.util.formatTimestampShort
 import com.example.catatan.ui.util.isOverdue
@@ -126,6 +131,7 @@ fun statusContainerColor(status: NoticeStatus): Color = when (status) {
     NoticeStatus.SELESAI -> MaterialTheme.colorScheme.tertiaryContainer
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NoticeCard(
     notice: NoticeItem,
@@ -138,12 +144,17 @@ fun NoticeCard(
     val category = notice.categoryEnum
     val syncStatus = notice.syncStatusEnum
     val isDone = status == NoticeStatus.SELESAI
-    val accent = if (isDone) MaterialTheme.colorScheme.tertiary else priorityAccentColor(priority)
+    val isPossiblyDeleted = notice.possiblyDeleted
+    val accent = when {
+        isPossiblyDeleted && !isDone -> MaterialTheme.colorScheme.error
+        isDone -> MaterialTheme.colorScheme.tertiary
+        else -> priorityAccentColor(priority)
+    }
     val animatedContainer by animateColorAsState(
-        targetValue = if (isDone) {
-            MaterialTheme.colorScheme.surfaceContainerLow
-        } else {
-            MaterialTheme.colorScheme.surface
+        targetValue = when {
+            isPossiblyDeleted && !isDone -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.22f)
+            isDone -> MaterialTheme.colorScheme.surfaceContainerLow
+            else -> MaterialTheme.colorScheme.surface
         },
         animationSpec = spring(),
         label = "notice_card_bg",
@@ -159,8 +170,11 @@ fun NoticeCard(
         color = animatedContainer,
         border = BorderStroke(
             1.dp,
-            if (isDone) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-            else MaterialTheme.colorScheme.outlineVariant,
+            when {
+                isPossiblyDeleted && !isDone -> MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                isDone -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                else -> MaterialTheme.colorScheme.outlineVariant
+            },
         ),
         tonalElevation = if (isDone) 0.dp else 1.dp,
     ) {
@@ -182,18 +196,20 @@ fun NoticeCard(
                     .weight(1f)
                     .padding(start = 14.dp, top = 14.dp, bottom = 14.dp, end = 4.dp),
             ) {
-                // Top metadata row: category + status + Drive sync pill
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                // Top metadata row: wraps cleanly so deleted badge never overflows
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     CategoryPill(category = category)
                     StatusPill(status = status)
+                    if (isPossiblyDeleted) {
+                        DeletedMessageBadge(label = stringResource(R.string.badge_possibly_deleted))
+                    }
                     if (syncStatus != NoticeSyncStatus.LOCAL) {
                         SyncStatusPill(syncStatus = syncStatus)
                     }
-                    Spacer(modifier = Modifier.weight(1f))
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
@@ -603,5 +619,199 @@ fun ErrorNoticeState(
             Spacer(modifier = Modifier.width(6.dp))
             Text(stringResource(R.string.action_retry))
         }
+    }
+}
+
+@Composable
+fun DeletedMessageBadge(
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+        modifier = modifier,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.DeleteSweep,
+                contentDescription = label,
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(13.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun NoticeThreadCard(
+    thread: NoticeThread,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val hasDeleted = thread.deletedCount > 0
+    val latest = thread.latestNotice
+    val initials = senderInitials(thread.senderName)
+    val previewText = latest.originalDescription
+        .ifBlank { latest.description }
+        .ifBlank { latest.title }
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .testTag("thread_card_${thread.threadKey}"),
+        shape = RoundedCornerShape(18.dp),
+        color = if (hasDeleted) {
+            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.16f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (hasDeleted) {
+                MaterialTheme.colorScheme.error.copy(alpha = 0.4f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            },
+        ),
+        tonalElevation = 1.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Avatar circle
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (hasDeleted) MaterialTheme.colorScheme.errorContainer
+                        else MaterialTheme.colorScheme.primaryContainer,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (thread.isCallThread) {
+                    Icon(
+                        imageVector = Icons.Rounded.PhoneInTalk,
+                        contentDescription = null,
+                        tint = if (hasDeleted) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                } else {
+                    Text(
+                        text = initials,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (hasDeleted) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = thread.senderName,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = formatTimestampShort(maxOf(latest.updatedAtMillis, latest.createdAtMillis)),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                    ) {
+                        Text(
+                            text = thread.appLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.thread_message_count, thread.messages.size),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                        )
+                    }
+                    if (hasDeleted) {
+                        DeletedMessageBadge(
+                            label = stringResource(R.string.thread_deleted_count, thread.deletedCount),
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (latest.possiblyDeleted) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteSweep,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                    Text(
+                        text = previewText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+fun senderInitials(name: String): String {
+    val words = name.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+    return when {
+        words.isEmpty() -> "?"
+        words.size == 1 -> words.first().take(2).uppercase()
+        else -> "${words[0].first()}${words[1].first()}".uppercase()
     }
 }

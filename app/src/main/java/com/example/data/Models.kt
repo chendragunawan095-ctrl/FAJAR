@@ -36,7 +36,7 @@ enum class AssistantVoice(
         displayName = "Nara",
         subtitle = "Hangat & lembut",
         geminiVoiceName = "Aoede",
-        stylePrompt = "Bacakan persis dengan suara wanita Indonesia yang sangat hangat, lembut, santai, alami seperti kakak atau sahabat yang perhatian, lengkap dengan jeda napas halus.",
+        stylePrompt = "Natural Indonesian female voice, very warm, gentle, relaxed, and caring like a close friend or older sister.",
         sampleText = "Halo, selamat pagi. Yuk bangun pelan-pelan ya, aku temani mulai harimu hari ini.",
         localRateFactor = 0.94f,
         localPitchFactor = 1.02f
@@ -46,7 +46,7 @@ enum class AssistantVoice(
         displayName = "Kirana",
         subtitle = "Ceria & akrab",
         geminiVoiceName = "Leda",
-        stylePrompt = "Bacakan persis dengan suara wanita muda Indonesia yang ceria, ramah, ekspresif, ringan, tidak kaku seperti sahabat dekat yang lagi menyapa sambil tersenyum.",
+        stylePrompt = "Natural young Indonesian female voice, cheerful, friendly, expressive, light, and smiling.",
         sampleText = "Pagi! Ayo bangun dong, jangan kalah semangat sama matahari yang udah naik nih!",
         localRateFactor = 1.02f,
         localPitchFactor = 1.08f
@@ -56,7 +56,7 @@ enum class AssistantVoice(
         displayName = "Sinta",
         subtitle = "Jernih & tegas",
         geminiVoiceName = "Kore",
-        stylePrompt = "Bacakan persis dengan suara wanita Indonesia yang jernih, tegas namun tetap ramah, mantap, artikulasi jelas seperti asisten pribadi yang profesional dan tidak terdengar seperti robot.",
+        stylePrompt = "Natural Indonesian female voice, crisp, clear articulation, firm yet friendly like a composed personal assistant.",
         sampleText = "Selamat pagi. Waktunya bangun dan memulai aktivitas sekarang agar semua rencana berjalan tepat waktu.",
         localRateFactor = 1.0f,
         localPitchFactor = 0.97f
@@ -66,7 +66,7 @@ enum class AssistantVoice(
         displayName = "Tari",
         subtitle = "Santai & alami",
         geminiVoiceName = "Zephyr",
-        stylePrompt = "Bacakan persis dengan suara wanita Indonesia yang santai, mengalir, modern seperti pembawa podcast favorit, nada bicara sangat luwes dan natural tanpa gaya membaca teks kaku.",
+        stylePrompt = "Natural Indonesian female voice, relaxed, modern, conversational like a favorite podcast host.",
         sampleText = "Hai, udah waktunya bangun nih. Tarik napas dulu sebentar, minum air putih, baru lanjut gerak ya.",
         localRateFactor = 0.98f,
         localPitchFactor = 1.05f
@@ -76,7 +76,7 @@ enum class AssistantVoice(
         displayName = "Laras",
         subtitle = "Anggun & halus",
         geminiVoiceName = "Despina",
-        stylePrompt = "Bacakan persis dengan suara wanita Indonesia yang halus, anggun, jernih, tenang seperti penyiar radio pagi yang nyaman didengar dan penuh kehangatan manusia asli.",
+        stylePrompt = "Natural Indonesian female voice, smooth, graceful, clear, calm like a morning radio host.",
         sampleText = "Selamat pagi, semoga istirahatmu semalam nyenyak. Saatnya melangkah ke hari baru dengan tenang.",
         localRateFactor = 0.92f,
         localPitchFactor = 1.0f
@@ -86,7 +86,7 @@ enum class AssistantVoice(
         displayName = "Nadia",
         subtitle = "Kalem & empatik",
         geminiVoiceName = "Callirrhoe",
-        stylePrompt = "Bacakan persis dengan suara wanita Indonesia yang dewasa, kalem, penuh empati, lembut dan menenangkan tanpa intonasi datar.",
+        stylePrompt = "Natural mature Indonesian female voice, calm, empathetic, soft, and reassuring.",
         sampleText = "Pelan-pelan saja ya bangunnya. Tidak perlu buru-buru, pastikan dirimu siap dan nyaman dulu.",
         localRateFactor = 0.90f,
         localPitchFactor = 0.95f

@@ -36,11 +36,28 @@ sealed interface UiState<out T> {
     data class Error(val message: String) : UiState<Nothing>
 }
 
+enum class NoticeViewMode {
+    TIMELINE,
+    THREAD,
+}
+
 data class NoticeFilterState(
     val query: String = "",
     val status: NoticeStatus? = null,
     val priority: NoticePriority? = null,
     val category: NoticeCategory? = null,
+    val onlyDeleted: Boolean = false,
+)
+
+data class NoticeThread(
+    val threadKey: String,
+    val appLabel: String,
+    val senderName: String,
+    val messages: List<NoticeItem>,
+    val latestNotice: NoticeItem,
+    val deletedCount: Int,
+    val activeCount: Int,
+    val isCallThread: Boolean,
 )
 
 data class NoticeSummary(
@@ -51,6 +68,7 @@ data class NoticeSummary(
     val sentCount: Int = 0,
     val pendingOrFailedCount: Int = 0,
     val highPriorityActiveCount: Int = 0,
+    val deletedCount: Int = 0,
     val categoryCounts: Map<NoticeCategory, Int> = emptyMap(),
     val priorityCounts: Map<NoticePriority, Int> = emptyMap(),
 ) {
@@ -69,6 +87,12 @@ class NoticeViewModel(
 
     private val _filters = MutableStateFlow(NoticeFilterState())
     val filters: StateFlow<NoticeFilterState> = _filters.asStateFlow()
+
+    private val _viewMode = MutableStateFlow(NoticeViewMode.TIMELINE)
+    val viewMode: StateFlow<NoticeViewMode> = _viewMode.asStateFlow()
+
+    private val _selectedThreadKey = MutableStateFlow<String?>(null)
+    val selectedThreadKey: StateFlow<String?> = _selectedThreadKey.asStateFlow()
 
     private val _selectedNoticeId = MutableStateFlow<String?>(null)
     val selectedNoticeId: StateFlow<String?> = _selectedNoticeId.asStateFlow()
@@ -127,6 +151,18 @@ class NoticeViewModel(
         _filters.value = _filters.value.copy(
             priority = if (current == priority) null else priority,
         )
+    }
+
+    fun toggleDeletedFilter() {
+        _filters.value = _filters.value.copy(onlyDeleted = !_filters.value.onlyDeleted)
+    }
+
+    fun setViewMode(mode: NoticeViewMode) {
+        _viewMode.value = mode
+    }
+
+    fun selectThread(threadKey: String?) {
+        _selectedThreadKey.value = threadKey
     }
 
     fun resetFilters() {
@@ -342,6 +378,7 @@ class NoticeViewModel(
                 highPriorityActiveCount = notices.count {
                     it.priorityEnum == NoticePriority.TINGGI && it.statusEnum != NoticeStatus.SELESAI
                 },
+                deletedCount = notices.count { it.possiblyDeleted },
                 categoryCounts = categoryCounts,
                 priorityCounts = priorityCounts,
             )
@@ -358,13 +395,83 @@ class NoticeViewModel(
                     filters.priority == null || item.priorityEnum == filters.priority
                 val matchesCategory =
                     filters.category == null || item.categoryEnum == filters.category
+                val matchesDeleted = !filters.onlyDeleted || item.possiblyDeleted
                 val matchesQuery = q.isEmpty() ||
                     item.title.lowercase().contains(q) ||
                     item.description.lowercase().contains(q) ||
+                    item.originalDescription.lowercase().contains(q) ||
+                    item.deletedReason.lowercase().contains(q) ||
                     item.source.lowercase().contains(q) ||
                     item.followUpNote.lowercase().contains(q)
-                matchesStatus && matchesPriority && matchesCategory && matchesQuery
+                matchesStatus && matchesPriority && matchesCategory && matchesDeleted && matchesQuery
             }
+        }
+
+        fun parseThreadMeta(notice: NoticeItem): Pair<String, String> {
+            if (notice.senderKey.contains('|')) {
+                val app = notice.senderKey.substringBefore('|').trim().ifBlank { "Catatan" }
+                val sender = notice.senderKey.substringAfter('|').trim().ifBlank { "Umum" }
+                return app to sender
+            }
+            val title = notice.title.trim()
+            val source = notice.source.trim()
+            return when {
+                title.startsWith("Panggilan ") && title.contains(':') -> {
+                    val app = title.removePrefix("Panggilan ").substringBefore(':').trim()
+                    val sender = title.substringAfter(':').trim().ifBlank { "Panggilan" }
+                    app to sender
+                }
+                title.contains(" — ") -> {
+                    val app = title.substringBefore(" — ").trim()
+                    val rawSender = title.substringAfter(" — ").trim()
+                    // Collapse group message "Group (Member)" -> "Group" for cohesive threads
+                    val normalizedSender = if (rawSender.endsWith(")") && rawSender.contains(" (")) {
+                        rawSender.substringBeforeLast(" (").trim().ifBlank { rawSender }
+                    } else {
+                        rawSender.ifBlank { "Umum" }
+                    }
+                    app to normalizedSender
+                }
+                source.isNotBlank() -> {
+                    val cleanApp = source
+                        .removePrefix("Panggilan • ")
+                        .removeSuffix(" (Otomatis)")
+                        .trim()
+                        .ifBlank { "Catatan" }
+                    val cleanSender = title.substringBefore(':').trim().ifBlank { cleanApp }
+                    cleanApp to cleanSender
+                }
+                else -> "Catatan Manual" to title.ifBlank { "Umum" }
+            }
+        }
+
+        fun threadKeyFor(notice: NoticeItem): String {
+            val (app, sender) = parseThreadMeta(notice)
+            return "$app|$sender"
+        }
+
+        fun groupIntoThreads(notices: List<NoticeItem>): List<NoticeThread> {
+            if (notices.isEmpty()) return emptyList()
+            return notices
+                .groupBy { threadKeyFor(it) }
+                .map { (key, items) ->
+                    val chronological = items.sortedBy { it.createdAtMillis }
+                    val latest = items.maxBy { maxOf(it.updatedAtMillis, it.createdAtMillis) }
+                    val (app, sender) = parseThreadMeta(latest)
+                    NoticeThread(
+                        threadKey = key,
+                        appLabel = app,
+                        senderName = sender,
+                        messages = chronological,
+                        latestNotice = latest,
+                        deletedCount = items.count { it.possiblyDeleted },
+                        activeCount = items.count { it.statusEnum != NoticeStatus.SELESAI },
+                        isCallThread = items.all {
+                            it.source.startsWith("Panggilan •") || it.title.startsWith("Panggilan ")
+                        },
+                    )
+                }
+                .sortedByDescending { maxOf(it.latestNotice.updatedAtMillis, it.latestNotice.createdAtMillis) }
         }
     }
 }

@@ -42,6 +42,40 @@ interface NoticeDao {
         remoteFileUrl: String,
     )
 
+    @Query(
+        "SELECT * FROM notices WHERE notificationKey = :notificationKey " +
+            "AND createdAtMillis >= :sinceMillis ORDER BY createdAtMillis DESC LIMIT 1",
+    )
+    suspend fun getLatestByNotificationKey(
+        notificationKey: String,
+        sinceMillis: Long,
+    ): NoticeItem?
+
+    @Query(
+        "SELECT * FROM notices WHERE senderKey = :senderKey " +
+            "AND createdAtMillis >= :sinceMillis ORDER BY createdAtMillis DESC LIMIT 1",
+    )
+    suspend fun getLatestBySenderSince(
+        senderKey: String,
+        sinceMillis: Long,
+    ): NoticeItem?
+
+    @Query(
+        "UPDATE notices SET possiblyDeleted = 1, " +
+            "deletedDetectedAtMillis = :detectedAtMillis, " +
+            "deletedReason = :reason, " +
+            "originalDescription = :originalDescription, " +
+            "updatedAtMillis = :updatedAtMillis " +
+            "WHERE id = :id",
+    )
+    suspend fun markPossiblyDeleted(
+        id: String,
+        detectedAtMillis: Long,
+        reason: String,
+        originalDescription: String,
+        updatedAtMillis: Long,
+    )
+
     @Query("SELECT * FROM notice_activities WHERE noticeId = :noticeId ORDER BY createdAtMillis DESC")
     fun observeActivities(noticeId: String): Flow<List<NoticeActivityLog>>
 

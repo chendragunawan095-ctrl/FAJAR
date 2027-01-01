@@ -47,7 +47,8 @@ enum class NoticeActivityAction(val labelId: String) {
     STATUS_DIUBAH("Status Diubah"),
     CATATAN("Catatan"),
     DIPERBARUI("Diperbarui"),
-    TERKIRIM("Terkirim ke Drive");
+    TERKIRIM("Terkirim ke Drive"),
+    DIHAPUS_TERDETEKSI("Mungkin Dihapus");
 
     companion object {
         fun fromRaw(raw: String?): NoticeActivityAction =
@@ -84,6 +85,12 @@ data class NoticeItem(
     val syncError: String = "",
     val lastSyncedAtMillis: Long? = null,
     val remoteFileUrl: String = "",
+    val notificationKey: String = "",
+    val senderKey: String = "",
+    val possiblyDeleted: Boolean = false,
+    val deletedDetectedAtMillis: Long = 0L,
+    val deletedReason: String = "",
+    val originalDescription: String = "",
 ) {
     val categoryEnum: NoticeCategory get() = NoticeCategory.fromRaw(category)
     val priorityEnum: NoticePriority get() = NoticePriority.fromRaw(priority)

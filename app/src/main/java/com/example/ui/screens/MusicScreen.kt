@@ -1,13 +1,22 @@
 package com.example.ui.screens
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,61 +29,57 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.GraphicEq
-import androidx.compose.material.icons.outlined.MusicNote
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.R
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.MusicMoodPreset
 import com.example.data.MusicRecommendation
 import com.example.data.SavedMusicTrack
 import com.example.data.UiState
-import com.example.ui.components.DuskGlassCard
-import com.example.ui.components.EmptyStatePanel
-import com.example.ui.components.FajarAsyncArtwork
-import com.example.ui.components.PillBadge
-import com.example.ui.components.SectionHeader
-import com.example.ui.theme.AlertRose
 import com.example.ui.theme.DawnAmber
 import com.example.ui.theme.ElevatedDusk
 import com.example.ui.theme.HairlineDusk
 import com.example.ui.theme.InkMidnight
 import com.example.ui.theme.MidnightObsidian
-import com.example.ui.theme.MistyLavender
 import com.example.ui.theme.WarmGold
 
+private const val YOUTUBE_MUSIC_HOME_URL = "https://music.youtube.com"
+
+@SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun MusicScreen(
     selectedMood: MusicMoodPreset,
@@ -88,401 +93,353 @@ fun MusicScreen(
     contentPadding: PaddingValues
 ) {
     val context = LocalContext.current
-    var customNote by remember { mutableStateOf("") }
-    val savedTracks = (savedMusicState as? UiState.Success)?.data.orEmpty()
-    val savedTitles = remember(savedTracks) {
-        savedTracks.map { "${it.title.lowercase()}|${it.artist.lowercase()}" }.toSet()
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var currentUrl by remember { mutableStateOf(YOUTUBE_MUSIC_HOME_URL) }
+    var canGoBack by remember { mutableStateOf(false) }
+    var loadProgress by remember { mutableIntStateOf(0) }
+    var hasLoadError by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = canGoBack) {
+        webViewRef?.goBack()
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = 18.dp,
-            end = 18.dp,
-            top = contentPadding.calculateTopPadding() + 14.dp,
-            bottom = contentPadding.calculateBottomPadding() + 28.dp
-        ),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        item {
-            Text(
-                text = "Rekomendasi Musik",
-                style = MaterialTheme.typography.headlineLarge,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "Kurasi musik AI yang selaras dengan suasana hati dan waktu istirahat Anda.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+    DisposableEffect(lifecycleOwner, webViewRef) {
+        val observer = LifecycleEventObserver { _, event ->
+            val wv = webViewRef ?: return@LifecycleEventObserver
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> wv.onResume()
+                Lifecycle.Event.ON_PAUSE -> wv.onPause()
+                else -> Unit
+            }
         }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
-        // Ambient Music Hero Card
-        item {
-            Box(
+    DisposableEffect(Unit) {
+        onDispose {
+            webViewRef?.let { wv ->
+                wv.stopLoading()
+                wv.destroy()
+            }
+            webViewRef = null
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MidnightObsidian)
+            .padding(
+                top = contentPadding.calculateTopPadding(),
+                bottom = contentPadding.calculateBottomPadding()
+            )
+    ) {
+        // Compact official YouTube Music toolbar
+        Surface(
+            color = ElevatedDusk.copy(alpha = 0.96f),
+            border = BorderStroke(0.5.dp, HairlineDusk.copy(alpha = 0.55f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(168.dp)
-                    .clip(RoundedCornerShape(26.dp))
+                    .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                FajarAsyncArtwork(
-                    resId = R.drawable.img_music_ambient,
-                    contentDescription = "Ilustrasi gelombang musik tenang",
-                    modifier = Modifier.fillMaxSize()
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.horizontalGradient(
-                                colors = listOf(
-                                    MidnightObsidian.copy(alpha = 0.88f),
-                                    MidnightObsidian.copy(alpha = 0.48f),
-                                    MidnightObsidian.copy(alpha = 0.20f)
-                                )
-                            )
-                        )
-                        .padding(20.dp)
+                IconButton(
+                    onClick = { webViewRef?.goBack() },
+                    enabled = canGoBack,
+                    modifier = Modifier.testTag("ytm_back_button")
                 ) {
-                    Column(modifier = Modifier.align(Alignment.BottomStart)) {
-                        PillBadge(
-                            label = "Kurasi AI · ${selectedMood.label}",
-                            icon = Icons.Rounded.AutoAwesome,
-                            tint = WarmGold,
-                            containerColor = MidnightObsidian.copy(alpha = 0.6f)
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = selectedMood.description,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Kembali",
+                        tint = if (canGoBack) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                        }
+                    )
+                }
+
+                Icon(
+                    imageVector = Icons.Rounded.MusicNote,
+                    contentDescription = null,
+                    tint = WarmGold,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "YouTube Music",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Halaman resmi",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                IconButton(
+                    onClick = {
+                        hasLoadError = false
+                        webViewRef?.loadUrl(YOUTUBE_MUSIC_HOME_URL)
+                    },
+                    modifier = Modifier.testTag("ytm_home_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Home,
+                        contentDescription = "Beranda YouTube Music",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                IconButton(
+                    onClick = {
+                        hasLoadError = false
+                        webViewRef?.reload()
+                    },
+                    modifier = Modifier.testTag("ytm_reload_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Muat ulang",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                IconButton(
+                    onClick = { openExternalUrl(context, currentUrl.ifBlank { YOUTUBE_MUSIC_HOME_URL }) },
+                    modifier = Modifier.testTag("ytm_open_external_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                        contentDescription = "Buka di aplikasi atau browser",
+                        tint = DawnAmber
+                    )
                 }
             }
         }
 
-        // Mood Chips
-        item {
-            Row(
+        if (loadProgress in 1..99) {
+            LinearProgressIndicator(
+                progress = { loadProgress / 100f },
+                color = DawnAmber,
+                trackColor = ElevatedDusk,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                MusicMoodPreset.entries.forEach { preset ->
-                    val selected = preset == selectedMood
+                    .height(2.dp)
+            )
+        }
+
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            AndroidView(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("ytm_webview"),
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                        setBackgroundColor(MidnightObsidian.toArgb())
+
+                        settings.apply {
+                            javaScriptEnabled = true
+                            domStorageEnabled = true
+                            databaseEnabled = true
+                            mediaPlaybackRequiresUserGesture = false
+                            useWideViewPort = true
+                            loadWithOverviewMode = true
+                            setSupportMultipleWindows(false)
+                            allowFileAccess = false
+                            allowContentAccess = false
+                            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                        }
+
+                        runCatching {
+                            val cookieManager = CookieManager.getInstance()
+                            cookieManager.setAcceptCookie(true)
+                            cookieManager.setAcceptThirdPartyCookies(this, true)
+                        }
+
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                loadProgress = newProgress
+                            }
+                        }
+
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: WebResourceRequest?
+                            ): Boolean {
+                                val targetUri = request?.url ?: return false
+                                val scheme = targetUri.scheme?.lowercase().orEmpty()
+                                val host = targetUri.host?.lowercase().orEmpty()
+                                if (scheme == "https" && isAllowedYouTubeHost(host)) {
+                                    return false
+                                }
+                                if (scheme == "https" || scheme == "http") {
+                                    openExternalUrl(context, targetUri.toString())
+                                }
+                                return true
+                            }
+
+                            override fun onPageStarted(
+                                view: WebView?,
+                                url: String?,
+                                favicon: Bitmap?
+                            ) {
+                                super.onPageStarted(view, url, favicon)
+                                if (!url.isNullOrBlank()) currentUrl = url
+                                canGoBack = view?.canGoBack() == true
+                                hasLoadError = false
+                            }
+
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                super.onPageFinished(view, url)
+                                if (!url.isNullOrBlank()) currentUrl = url
+                                canGoBack = view?.canGoBack() == true
+                                loadProgress = 100
+                            }
+
+                            override fun doUpdateVisitedHistory(
+                                view: WebView?,
+                                url: String?,
+                                isReload: Boolean
+                            ) {
+                                super.doUpdateVisitedHistory(view, url, isReload)
+                                if (!url.isNullOrBlank()) currentUrl = url
+                                canGoBack = view?.canGoBack() == true
+                            }
+
+                            override fun onReceivedError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                error: WebResourceError?
+                            ) {
+                                super.onReceivedError(view, request, error)
+                                if (request?.isForMainFrame == true) {
+                                    hasLoadError = true
+                                }
+                            }
+                        }
+
+                        loadUrl(YOUTUBE_MUSIC_HOME_URL)
+                        webViewRef = this
+                    }
+                }
+            )
+
+            if (hasLoadError) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MidnightObsidian.copy(alpha = 0.96f))
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
                     Surface(
-                        shape = RoundedCornerShape(50),
-                        color = if (selected) DawnAmber else ElevatedDusk,
-                        border = BorderStroke(
-                            1.dp,
-                            if (selected) DawnAmber else HairlineDusk.copy(alpha = 0.55f)
-                        ),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .clickable { onSelectMood(preset) }
-                            .testTag("music_mood_${preset.name.lowercase()}")
+                        shape = RoundedCornerShape(22.dp),
+                        color = ElevatedDusk,
+                        border = BorderStroke(1.dp, HairlineDusk.copy(alpha = 0.6f)),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 16.dp)
+                        Column(
+                            modifier = Modifier.padding(22.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Text(
-                                text = preset.label,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (selected) InkMidnight else MaterialTheme.colorScheme.onSurface
+                            Icon(
+                                imageVector = Icons.Rounded.WifiOff,
+                                contentDescription = null,
+                                tint = WarmGold,
+                                modifier = Modifier.size(40.dp)
                             )
+                            Text(
+                                text = "Tidak dapat memuat YouTube Music",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = "Periksa koneksi internet Anda lalu coba muat ulang, atau buka langsung di aplikasi YouTube Music.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.padding(top = 4.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        hasLoadError = false
+                                        webViewRef?.reload()
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = DawnAmber,
+                                        contentColor = InkMidnight
+                                    ),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("ytm_retry_button")
+                                ) {
+                                    Text("Coba Lagi")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        openExternalUrl(context, currentUrl.ifBlank { YOUTUBE_MUSIC_HOME_URL })
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("ytm_fallback_open_button")
+                                ) {
+                                    Text("Buka App")
+                                }
+                            }
                         }
                     }
                 }
             }
         }
-
-        // Custom prompt & Generate button
-        item {
-            DuskGlassCard {
-                OutlinedTextField(
-                    value = customNote,
-                    onValueChange = { if (it.length <= 140) customNote = it },
-                    label = { Text("Nuansa tambahan (opsional)") },
-                    placeholder = { Text("Mis. akustik santai untuk hujan pagi") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("music_prompt_input")
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                Button(
-                    onClick = { onGenerateRecommendations(customNote) },
-                    enabled = musicRecState !is UiState.Loading,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = DawnAmber,
-                        contentColor = InkMidnight
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("generate_music_button")
-                ) {
-                    if (musicRecState is UiState.Loading) {
-                        CircularProgressIndicator(
-                            color = InkMidnight,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Meracik Rekomendasi...")
-                    } else {
-                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            "Rekomendasikan Musik AI",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                        )
-                    }
-                }
-            }
-        }
-
-        // AI Results
-        when (musicRecState) {
-            is UiState.Error -> {
-                item {
-                    DuskGlassCard(borderColor = AlertRose.copy(alpha = 0.5f)) {
-                        Text(
-                            text = musicRecState.message,
-                            color = AlertRose,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-                }
-            }
-
-            is UiState.Success -> {
-                item {
-                    SectionHeader(
-                        title = "Pilihan Untuk Anda",
-                        subtitle = "${musicRecState.data.size} rekomendasi sesuai ${selectedMood.label}"
-                    )
-                }
-                items(musicRecState.data, key = { "${it.title}|${it.artist}" }) { track ->
-                    val isSaved = "${track.title.lowercase()}|${track.artist.lowercase()}" in savedTitles
-                    MusicRecommendationCard(
-                        track = track,
-                        isSaved = isSaved,
-                        onPlaySearch = { openMusicSearch(context, track.searchQuery) },
-                        onSpeak = {
-                            onSpeakText("Rekomendasi lagu ${track.title} dari ${track.artist}. ${track.reason}")
-                        },
-                        onSave = { if (!isSaved) onSaveFavorite(track) }
-                    )
-                }
-            }
-
-            is UiState.Idle, is UiState.Loading -> Unit
-        }
-
-        // Saved Favorites
-        item {
-            Spacer(modifier = Modifier.height(6.dp))
-            SectionHeader(
-                title = "Favorit Tersimpan",
-                subtitle = "Daftar putar pribadi Anda"
-            )
-        }
-
-        when (savedMusicState) {
-            is UiState.Loading -> {
-                item {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 20.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(color = MistyLavender)
-                    }
-                }
-            }
-
-            is UiState.Error -> {
-                item {
-                    Text(savedMusicState.message, color = AlertRose, style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-
-            is UiState.Idle -> Unit
-
-            is UiState.Success -> {
-                if (savedTracks.isEmpty()) {
-                    item {
-                        EmptyStatePanel(
-                            icon = Icons.Outlined.MusicNote,
-                            title = "Belum Ada Lagu Favorit",
-                            description = "Simpan rekomendasi musik AI agar mudah ditemukan kembali saat bangun atau menjelang tidur."
-                        )
-                    }
-                } else {
-                    items(savedTracks, key = { it.id }) { fav ->
-                        SavedMusicCard(
-                            track = fav,
-                            onPlaySearch = { openMusicSearch(context, fav.searchQuery) },
-                            onDelete = { onDeleteFavorite(fav) }
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 
-@Composable
-private fun MusicRecommendationCard(
-    track: MusicRecommendation,
-    isSaved: Boolean,
-    onPlaySearch: () -> Unit,
-    onSpeak: () -> Unit,
-    onSave: () -> Unit
-) {
-    DuskGlassCard(borderColor = WarmGold.copy(alpha = 0.28f)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Top
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .background(DawnAmber.copy(alpha = 0.14f), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Outlined.MusicNote, contentDescription = null, tint = DawnAmber)
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column {
-                    Text(
-                        text = track.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = track.artist,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            IconButton(onClick = onSave) {
-                Icon(
-                    imageVector = if (isSaved) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
-                    contentDescription = if (isSaved) "Sudah tersimpan" else "Simpan lagu favorit",
-                    tint = if (isSaved) DawnAmber else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PillBadge(label = track.genre, tint = MistyLavender)
-            PillBadge(label = "${track.bpm} BPM", tint = WarmGold)
-        }
-
-        if (track.reason.isNotBlank()) {
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = track.reason,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(
-                onClick = onPlaySearch,
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = DawnAmber,
-                    contentColor = InkMidnight
-                ),
-                modifier = Modifier.height(48.dp)
-            ) {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Putar")
-            }
-            OutlinedButton(
-                onClick = onSpeak,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.height(48.dp)
-            ) {
-                Icon(Icons.Outlined.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Bacakan")
-            }
-        }
-    }
+private fun isAllowedYouTubeHost(host: String): Boolean {
+    return host == "music.youtube.com" ||
+        host == "youtube.com" ||
+        host == "m.youtube.com" ||
+        host == "youtu.be" ||
+        host.endsWith(".youtube.com") ||
+        host == "accounts.google.com" ||
+        host == "myaccount.google.com" ||
+        host.endsWith(".google.com") ||
+        host.endsWith(".gstatic.com") ||
+        host.endsWith(".googleusercontent.com")
 }
 
-@Composable
-private fun SavedMusicCard(
-    track: SavedMusicTrack,
-    onPlaySearch: () -> Unit,
-    onDelete: () -> Unit
-) {
-    DuskGlassCard {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = track.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "${track.artist} · ${track.genre} · ${track.bpm} BPM",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Row {
-                IconButton(onClick = onPlaySearch) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = "Putar lagu",
-                        tint = DawnAmber
-                    )
-                }
-                IconButton(onClick = onDelete) {
-                    Icon(
-                        imageVector = Icons.Outlined.Delete,
-                        contentDescription = "Hapus lagu favorit",
-                        tint = AlertRose.copy(alpha = 0.85f)
-                    )
-                }
-            }
-        }
-    }
-}
-
-private fun openMusicSearch(context: Context, query: String) {
-    val encoded = Uri.encode(query.trim())
-    val ytMusicUri = Uri.parse("https://music.youtube.com/search?q=$encoded")
-    val intent = Intent(Intent.ACTION_VIEW, ytMusicUri)
+private fun openExternalUrl(context: Context, url: String) {
     try {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
     } catch (_: Exception) {
-        Toast.makeText(context, "Tidak dapat membuka pemutar musik untuk \"$query\".", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "Tidak dapat membuka YouTube Music.", Toast.LENGTH_SHORT).show()
     }
 }

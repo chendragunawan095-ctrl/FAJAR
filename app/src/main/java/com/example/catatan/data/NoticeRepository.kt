@@ -46,10 +46,13 @@ class NoticeRepository(
         draft: NoticeDraft,
         appLabel: String,
         isCall: Boolean,
+        notificationKey: String = "",
+        senderKey: String = "",
     ): Result<NoticeItem> = withContext(Dispatchers.IO) {
         try {
             val cleanTitle = draft.title.trim().take(NoticeLimits.MAX_TITLE)
             require(cleanTitle.isNotEmpty()) { "Judul notice wajib diisi." }
+            val cleanDesc = draft.description.trim().take(NoticeLimits.MAX_DESCRIPTION)
 
             val now = System.currentTimeMillis()
             val processTime = now + 1L
@@ -72,7 +75,7 @@ class NoticeRepository(
             val createdEntity = NoticeItem(
                 id = noticeId,
                 title = cleanTitle,
-                description = draft.description.trim().take(NoticeLimits.MAX_DESCRIPTION),
+                description = cleanDesc,
                 category = draft.category.name,
                 priority = draft.priority.name,
                 status = NoticeStatus.BARU.name,
@@ -82,6 +85,9 @@ class NoticeRepository(
                 createdAtMillis = now,
                 updatedAtMillis = now,
                 syncStatus = if (willUpload) NoticeSyncStatus.PENDING.name else NoticeSyncStatus.LOCAL.name,
+                notificationKey = notificationKey.take(240),
+                senderKey = senderKey.take(160),
+                originalDescription = cleanDesc,
             )
 
             val createdLog = NoticeActivityLog(
@@ -125,6 +131,77 @@ class NoticeRepository(
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Gagal memproses notice otomatis", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Flags the most recent matching captured notice as possibly deleted while preserving
+     * its original captured message text. Records an activity entry only once per notice.
+     */
+    suspend fun markPossiblyDeletedByKeyOrSender(
+        notificationKey: String,
+        senderKey: String,
+        reason: String,
+        maxAgeMillis: Long = DEFAULT_DELETE_WINDOW_MS,
+        fallbackNoticeId: String? = null,
+    ): Result<NoticeItem?> = withContext(Dispatchers.IO) {
+        try {
+            val now = System.currentTimeMillis()
+            val sinceMillis = (now - maxAgeMillis).coerceAtLeast(0L)
+            val candidate = when {
+                !fallbackNoticeId.isNullOrBlank() -> dao.getNoticeById(fallbackNoticeId)
+                notificationKey.isNotBlank() -> dao.getLatestByNotificationKey(
+                    notificationKey = notificationKey.take(240),
+                    sinceMillis = sinceMillis,
+                )
+                else -> null
+            } ?: if (senderKey.isNotBlank()) {
+                dao.getLatestBySenderSince(
+                    senderKey = senderKey.take(160),
+                    sinceMillis = sinceMillis,
+                )
+            } else {
+                null
+            }
+
+            if (candidate == null) {
+                return@withContext Result.success(null)
+            }
+            if (candidate.createdAtMillis < sinceMillis) {
+                return@withContext Result.success(null)
+            }
+            if (candidate.possiblyDeleted) {
+                return@withContext Result.success(candidate)
+            }
+
+            val cleanReason = reason.trim().take(200)
+            val preservedOriginal = candidate.originalDescription.ifBlank { candidate.description }
+                .take(NoticeLimits.MAX_DESCRIPTION)
+            val updatedAt = maxOf(candidate.updatedAtMillis, now)
+
+            dao.markPossiblyDeleted(
+                id = candidate.id,
+                detectedAtMillis = now,
+                reason = cleanReason,
+                originalDescription = preservedOriginal,
+                updatedAtMillis = updatedAt,
+            )
+            dao.insertActivity(
+                NoticeActivityLog(
+                    id = UUID.randomUUID().toString(),
+                    noticeId = candidate.id,
+                    action = NoticeActivityAction.DIHAPUS_TERDETEKSI.name,
+                    summary = "Kemungkinan pesan dihapus: $cleanReason"
+                        .take(NoticeLimits.MAX_ACTIVITY_SUMMARY),
+                    createdAtMillis = now,
+                ),
+            )
+            Result.success(dao.getNoticeById(candidate.id))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Gagal menandai notice sebagai mungkin dihapus", e)
             Result.failure(e)
         }
     }
@@ -535,6 +612,7 @@ class NoticeRepository(
     private companion object {
         const val TAG = "NoticeRepository"
         const val AUTO_RETRY_ATTEMPTS = 3
+        const val DEFAULT_DELETE_WINDOW_MS = 6L * 60L * 60L * 1000L
         val RETRY_DELAYS_MS = longArrayOf(2_000L, 6_000L)
 
         // Shared across Service + ViewModel instances in the same process

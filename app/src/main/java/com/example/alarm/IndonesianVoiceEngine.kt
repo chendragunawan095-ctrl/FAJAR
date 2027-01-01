@@ -167,7 +167,7 @@ class IndonesianVoiceEngine(context: Context) : TextToSpeech.OnInitListener {
         val rawKey = "${assistantVoice.geminiVoiceName}|${assistantVoice.key}|${persona.key}|${text.trim()}"
         val digest = MessageDigest.getInstance("SHA-256").digest(rawKey.toByteArray(Charsets.UTF_8))
         val hex = digest.joinToString("") { "%02x".format(it) }.take(24)
-        return File(cacheDir, "v1_$hex.pcm")
+        return File(cacheDir, "v2_$hex.pcm")
     }
 
     private fun readCachedPcm(file: File): Pair<ByteArray, Int>? {
@@ -209,12 +209,22 @@ class IndonesianVoiceEngine(context: Context) : TextToSpeech.OnInitListener {
 
     private fun buildSpeechPrompt(text: String, persona: VoicePersona, assistantVoice: AssistantVoice): String {
         val moodNuance = when (persona) {
-            VoicePersona.LEMBUT -> "Nuansa lembut dan menenangkan."
-            VoicePersona.TEGAS -> "Nuansa bersemangat, jelas, dan membangunkan."
-            VoicePersona.LUCU -> "Nuansa ceria, santai, dan sedikit bercanda."
-            VoicePersona.ABSURD -> "Nuansa ekspresif, spontan, dan kocak."
+            VoicePersona.LEMBUT -> "Gentle, warm, calm tone."
+            VoicePersona.TEGAS -> "Energetic, clear, firm wake-up tone."
+            VoicePersona.LUCU -> "Cheerful, warm, lightly playful tone."
+            VoicePersona.ABSURD -> "Expressive, lively, dramatic tone."
         }
-        return "${assistantVoice.stylePrompt} $moodNuance Jangan ucapkan instruksi ini, langsung baca kalimat berikut saja secara alami:\n\"$text\""
+        return buildString {
+            append("[Audio Profile]\n")
+            append(assistantVoice.stylePrompt).append('\n')
+            append("Mood: ").append(moodNuance).append("\n\n")
+            append("[Director's Notes]\n")
+            append("Read ONLY the exact Indonesian text inside [Transcript] word for word, verbatim.\n")
+            append("Do NOT add, remove, translate, summarize, paraphrase, or improvise any words.\n")
+            append("Do NOT speak any instructions, labels, or introductory/closing remarks.\n\n")
+            append("[Transcript]\n")
+            append(text.trim())
+        }
     }
 
     fun isClipCached(text: String, persona: VoicePersona, assistantVoice: AssistantVoice): Boolean {
